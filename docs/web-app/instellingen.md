@@ -272,15 +272,28 @@ Volg de dagmeting en het woningmodel op de pagina [Leren](leren.md).
 ### Tarieven en kosten
 
 Vul de vaste stroomprijs per kWh en gasprijs per m³ in, inclusief energiebelasting,
-leveranciersopslag en btw. Laat een onbekend tarief op 0 staan. Een ingevulde
-stroomprijs maakt in **Verbruik → Resultaten** een [schatting in euro’s](energie.md#geschatte-stroomkosten)
-beschikbaar.
+leveranciersopslag en btw. Laat een onbekend actueel tarief op 0 staan.
 
 Open **Nederlandse kwartierprijzen** om de Nederlandse beursprijzen via de controller
 op te halen bij [Energy-Charts.info](https://api.energy-charts.info/). De grafiek toont
 vandaag en morgen zodra de prijzen beschikbaar zijn. Elke balk staat voor één
 kwartier in Nederlandse tijd. Met de pijltjestoetsen of door een balk aan te wijzen
 lees je tijd en prijs af. De beursprijs is vóór belasting, leveranciersopslag en btw.
+
+Onder **Historie → Historische prijzen toepassen** kies je één afgesloten
+periode van maximaal 366 dagen. Vul de oude stroomprijs per kWh, de gasprijs
+per m³ of beide in. Gebruik de afnameprijs inclusief btw en heffingen.
+Een leeg veld sla je over. Een ingevulde 0 is een tarief van nul.
+
+Bekijk het voorbeeld per dag en kies **Prijzen toepassen** om de schattingen
+op de controller te bewaren. Alleen volledige dagen met bruikbare metingen
+komen in aanmerking. Bestaande kosten en energiemetingen blijven behouden.
+Met **Bekijk verbruik en kosten** ga je naar de opgeslagen resultaten.
+
+Voor nieuwe ketelschattingen kies je **Gas** of **Elektrisch (e-cv)** bij
+**Installatie → Aanvullende warmtebron → Energiedrager ketel**. De keuze
+verandert eerder opgeslagen schattingen niet. Ketelschattingen vragen een
+ondersteunde Q-controller.
 
 ### Koelen
 

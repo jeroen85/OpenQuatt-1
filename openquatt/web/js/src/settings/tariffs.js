@@ -1,3 +1,4 @@
+import { renderHistoricalPrices } from "../features/energy-history-backfill.js";
 import { TARIFF_SETTING_KEYS } from "../core/config.js";
 import { hasEntity } from "../core/entity-store.js";
 import { escapeHtml } from "../core/html.js";
@@ -19,7 +20,12 @@ export function renderSettingsTariffSection() {
   </div>
   ${renderSettingsAdvancedDisclosure("market-preview", t("electricityTariffs.chartTitle"),
     t("electricityTariffs.marketPreviewCopy"), renderTariffChartContainer())}` : "";
+  const history = supported ? `<section class="oq-tariff-history">
+    <h4>${escapeHtml(t("tariffBackfill.history"))}</h4>
+    <div data-oq-history-prices-mount>${renderHistoricalPrices()}</div>
+    <a href="?view=results">${escapeHtml(t("tariffBackfill.viewResults"))}</a>
+  </section>` : "";
   return renderSettingsSection("", t("settingsGroups.tariffs"),
     supported ? t("electricityTariffs.fixedCopy") : t("electricityTariffs.chartUnsupported"),
-    `<div data-oq-tariffs="${escapeHtml(signature())}">${fields}</div>`, "", "oq-tariff-settings");
+    `<div data-oq-tariffs="${escapeHtml(signature())}">${fields}${history}</div>`, "", "oq-tariff-settings");
 }

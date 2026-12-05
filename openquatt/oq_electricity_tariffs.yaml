@@ -5,6 +5,19 @@ esphome:
     then:
       - lambda: oq_electricity_tariffs::setup_forecast_endpoint();
 
+select:
+  - platform: template
+    id: oq_boiler_history_fuel
+    name: "Boiler history energy source"
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    options: [Gas, Electric boiler]
+    initial_option: Gas
+    on_value:
+      - lambda: |-
+          id(oq_energy_history_endpoint).set_boiler_cost_mode(x == "Gas" ? 1U : x == "Electric boiler" ? 2U : 0U);
+
 number:
   - platform: template
     id: oq_electricity_fixed_tariff
