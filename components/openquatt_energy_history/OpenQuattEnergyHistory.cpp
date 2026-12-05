@@ -892,8 +892,8 @@ bool OpenQuattEnergyHistory::read_http_hour_day_record_(uint32_t slot_index, boo
     return false;
   }
   this->state_()->http_hour_record = buffer;
-  this->state_()->http_hour_costs_valid =
-      with_costs && this->read_hour_costs_(slot_index, buffer, &this->state_()->http_hour_costs);
+  this->state_()->http_hour_costs.valid =
+      with_costs && this->read_hour_costs_(slot_index, buffer, &this->state_()->http_hour_costs.costs);
   return true;
 }
 
@@ -2410,12 +2410,13 @@ void OpenQuattEnergyHistory::write_history(httpd_req_t* req) {
         continue;
       }
       const uint32_t recovered_mask = recovered_hour_mask_(record);
-      const bool has_costs = this->state_()->http_hour_costs_valid;
+      const bool has_costs = this->state_()->http_hour_costs.valid;
       for (uint8_t hour = 0; hour < 24U; ++hour) {
         if ((record.hour_mask & (1UL << hour)) == 0U || !record_has_values_(record.hours[hour])) {
           continue;
         }
-        format_cost_suffix(suffix, has_costs ? unpack_hour_cost(this->state_()->http_hour_costs, hour) : CostValue{},
+        format_cost_suffix(suffix,
+                           has_costs ? unpack_hour_cost(this->state_()->http_hour_costs.costs, hour) : CostValue{},
                            include_costs);
         if (!writer.printf("@hour|%u|%u|%u|%d|%d|%d|%d|%d|%d|%d|%u%s\n", static_cast<unsigned>(record.sequence),
                            static_cast<unsigned>(record.date_key), static_cast<unsigned>(hour),

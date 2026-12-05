@@ -161,14 +161,18 @@ class OpenQuattEnergyHistory : public Component {
     bool ready{false};
   };
 
+  struct HourCostSnapshot {
+    HourlyCosts costs;
+    bool valid;
+  };
+
   struct ExternalState {
     PendingSample pending_samples[PENDING_SAMPLE_CAPACITY];
     EnergyHistoryHourRecord hour_records[HOURLY_SLOT_COUNT];
     EnergyHistoryValues hour_snapshot_values[24];
     EnergyHistoryValues hour_import_values[24];
     EnergyHistoryHourDayRecord http_hour_record;
-    HourlyCosts http_hour_costs;
-    bool http_hour_costs_valid;
+    HourCostSnapshot http_hour_costs;
     uint8_t stored_day_bitmap[DATE_BITMAP_BYTES];
     uint8_t stored_hour_day_bitmap[DATE_BITMAP_BYTES];
     uint8_t export_date_bitmap[DATE_BITMAP_BYTES];
@@ -177,7 +181,7 @@ class OpenQuattEnergyHistory : public Component {
   };
 
   static constexpr size_t EXTERNAL_STATE_BYTES =
-      sizeof(PendingSample) * PENDING_SAMPLE_CAPACITY + sizeof(EnergyHistoryHourDayRecord) +
+      sizeof(PendingSample) * PENDING_SAMPLE_CAPACITY + sizeof(EnergyHistoryHourDayRecord) + sizeof(HourCostSnapshot) +
       (sizeof(EnergyHistoryHourRecord) * HOURLY_SLOT_COUNT) + (sizeof(EnergyHistoryValues) * 24U * 2U) +
       (DATE_BITMAP_BYTES * 3U) + (sizeof(uint32_t) * EXPORT_HOUR_DATE_COUNT * 2U);
   static_assert(sizeof(ExternalState) == EXTERNAL_STATE_BYTES, "External energy history state must stay packed");
