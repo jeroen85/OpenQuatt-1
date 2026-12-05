@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +11,8 @@
 #include <esp_http_server.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include "EnergyHistoryCosts.h"
+#include "EnergyHistoryBoilerCosts.h"
 #include "OpenQuattFlashLayout.h"
 #include "PsramBuffer.h"
 #include "esphome/components/select/select.h"
@@ -34,6 +37,8 @@ class OpenQuattEnergyHistory : public Component {
 
   void set_enabled_switch(switch_::Switch* enabled_switch) { this->enabled_switch_ = enabled_switch; }
   void set_clock(time::RealTimeClock* clock) { this->clock_ = clock; }
+  void set_boiler_cost_mode(uint8_t mode);
+  void set_fixed_tariff_reader(FixedTariffRates (*reader)()) { this->fixed_tariff_reader_ = reader; }
   void set_hourly_retention_select(select::Select* hourly_retention_select) {
     this->hourly_retention_select_ = hourly_retention_select;
   }
@@ -55,6 +60,8 @@ class OpenQuattEnergyHistory : public Component {
   void write_history(httpd_req_t* req);
   void write_history_export(httpd_req_t* req);
   std::string import_history_records(const std::string& records, uint32_t clear_generation);
+  std::string backfill_history_rates(const std::string& records, const std::string& electricity,
+                                     uint32_t clear_generation);
   bool parse_import_csrf_token(const std::string& token, uint32_t* clear_generation) const;
   std::string get_available_label() const;
   std::string get_oldest_day_label() const;
@@ -72,6 +79,9 @@ class OpenQuattEnergyHistory : public Component {
   static constexpr uint32_t HOUR_DAY_RECORD_MAGIC = 0x3248454F;  // "OEH2"
   static constexpr uint16_t HOUR_DAY_RECORD_VERSION = 1;
   static constexpr uint16_t FLAG_PARTIAL = 1U << 0U;
+  // Day flags only. Zero is legacy/unknown; one and two match the configured mode.
+  static constexpr uint16_t BOILER_SOURCE_SHIFT = 1U;
+  static constexpr uint16_t BOILER_SOURCE_UNCERTAIN = 3U;
   static constexpr size_t FLASH_SECTOR_SIZE = OpenQuattFlashLayout::SECTOR_SIZE;
   static constexpr size_t FLASH_SLOT_SIZE = 64;
   static constexpr size_t HOUR_FLASH_SLOT_SIZE = OpenQuattFlashLayout::ENERGY_HOURLY_SLOT_SIZE;
@@ -137,16 +147,30 @@ class OpenQuattEnergyHistory : public Component {
 
   static_assert(sizeof(EnergyHistoryValues) == 28, "EnergyHistoryValues must stay packed");
   static_assert(sizeof(EnergyHistoryRecord) == 52, "EnergyHistoryRecord must stay packed");
-  static_assert(sizeof(EnergyHistoryRecord) <= FLASH_SLOT_SIZE, "Energy history record must fit in one slot");
+  static_assert(sizeof(EnergyHistoryRecord) + sizeof(DailyCosts) <= FLASH_SLOT_SIZE);
   static_assert(offsetof(EnergyHistoryHourDayRecord, crc32) == 696, "Legacy hourly record CRC must stay in place");
-  static_assert(sizeof(EnergyHistoryHourDayRecord) <= HOUR_FLASH_SLOT_SIZE,
-                "Energy history hour day record must fit in one slot");
+  static_assert(sizeof(EnergyHistoryHourDayRecord) + sizeof(HourlyCosts) <= HOUR_FLASH_SLOT_SIZE);
 
   static constexpr size_t PENDING_SAMPLE_CAPACITY = 4;
   struct PendingSample {
     uint32_t date_key;
     uint8_t hour;
     EnergyHistoryValues values;
+    TariffSampleTime time{};
+    FixedTariffRates rates{};
+    uint8_t boiler_mode{0};
+  };
+
+  using BoilerJournal = BoilerCostJournal<OpenQuattFlashLayout::BOILER_COST_HISTORY_BYTES / 16U>;
+  struct BoilerArchiveView {
+    size_t count{0}, available{0};
+    uint32_t oldest{0}, newest{0}, generation{0};
+    bool ready{false};
+  };
+
+  struct HourCostSnapshot {
+    HourlyCosts costs;
+    bool valid;
   };
 
   struct ExternalState {
@@ -155,7 +179,9 @@ class OpenQuattEnergyHistory : public Component {
     EnergyHistoryValues hour_snapshot_values[24];
     EnergyHistoryValues hour_import_values[24];
     EnergyHistoryHourDayRecord http_hour_record;
+    HourCostSnapshot http_hour_costs;
     uint8_t stored_day_bitmap[DATE_BITMAP_BYTES];
+    uint8_t boiler_source_bitmaps[2][DATE_BITMAP_BYTES];
     uint8_t stored_hour_day_bitmap[DATE_BITMAP_BYTES];
     uint8_t export_date_bitmap[DATE_BITMAP_BYTES];
     uint32_t export_hour_date_keys[EXPORT_HOUR_DATE_COUNT];
@@ -163,9 +189,9 @@ class OpenQuattEnergyHistory : public Component {
   };
 
   static constexpr size_t EXTERNAL_STATE_BYTES =
-      sizeof(PendingSample) * PENDING_SAMPLE_CAPACITY + sizeof(EnergyHistoryHourDayRecord) +
+      sizeof(PendingSample) * PENDING_SAMPLE_CAPACITY + sizeof(EnergyHistoryHourDayRecord) + sizeof(HourCostSnapshot) +
       (sizeof(EnergyHistoryHourRecord) * HOURLY_SLOT_COUNT) + (sizeof(EnergyHistoryValues) * 24U * 2U) +
-      (DATE_BITMAP_BYTES * 3U) + (sizeof(uint32_t) * EXPORT_HOUR_DATE_COUNT * 2U);
+      (DATE_BITMAP_BYTES * 5U) + (sizeof(uint32_t) * EXPORT_HOUR_DATE_COUNT * 2U);
   static_assert(sizeof(ExternalState) == EXTERNAL_STATE_BYTES, "External energy history state must stay packed");
 
   ExternalState* state_() { return this->external_state_storage_.data(); }
@@ -198,7 +224,8 @@ class OpenQuattEnergyHistory : public Component {
   static bool date_key_in_range_(uint32_t date_key, uint32_t from_date_key, uint32_t to_date_key);
   static uint16_t parse_hourly_retention_days_(const std::string& option);
   bool write_export_record_(ChunkedTextWriter* writer, uint32_t date_key, int16_t hour,
-                            const EnergyHistoryValues& values, bool* first) const;
+                            const EnergyHistoryValues& values, bool* first, int32_t electricity_rate = UNKNOWN_RATE,
+                            uint16_t boiler_source = 0, bool partial = false) const;
   void clear_export_hour_marks_();
   bool export_hour_marked_(uint32_t date_key, uint8_t hour) const;
   bool mark_export_hour_(uint32_t date_key, uint8_t hour);
@@ -210,14 +237,37 @@ class OpenQuattEnergyHistory : public Component {
   bool read_record_(uint32_t slot_index, EnergyHistoryRecord* record) const;
   bool record_valid_(const EnergyHistoryRecord& record) const;
   bool read_hour_day_record_(uint32_t slot_index, EnergyHistoryHourDayRecord* record) const;
+  bool read_hour_costs_(uint32_t slot_index, const EnergyHistoryHourDayRecord& record, HourlyCosts* out);
+  enum class FixedRateWrite { WRITTEN, SKIPPED, ERROR };
+  FixedRateWrite write_fixed_rate_(uint32_t slot, const EnergyHistoryRecord& record, int32_t rate);
+  CostValue read_day_costs_(uint32_t slot_index, const EnergyHistoryRecord& record,
+                            DailyCosts* fixed_rates = nullptr) const;
+  bool copy_current_history_day_(uint32_t& date_key, EnergyHistoryValues& values);
   // The shared HTTP server runs its handlers serially. Only those handlers use the PSRAM snapshot.
-  bool read_http_hour_day_record_(uint32_t slot_index);
+  bool read_http_hour_day_record_(uint32_t slot_index, bool with_costs = false);
   EnergyHistoryHourRecord copy_live_hour_record_(size_t slot_index);
   bool hour_day_record_valid_(const EnergyHistoryHourDayRecord& record) const;
   bool scan_archive_();
+  bool boiler_cost_partition_ready_() const;
+  bool load_boiler_archive_();
+  void clear_boiler_archive_();
+  BoilerCostWrite append_boiler_day_locked_(BoilerCostDay row);
+  BoilerArchiveView boiler_archive_view_locked_() const;
+  bool copy_boiler_day_(size_t index, uint32_t generation, BoilerCostDay& row);
   bool scan_hour_archive_();
   bool write_record_(uint32_t date_key, const EnergyHistoryValues& values, bool partial, bool rescan = true,
-                     bool require_enabled = true);
+                     bool require_enabled = true, int16_t closed_day_rate = UNKNOWN_RATE, uint16_t boiler_source = 0);
+  enum class DayArchiveState { OPEN, CLOSED, UNAVAILABLE };
+  DayArchiveState day_archive_state_locked_(uint32_t date_key) const;
+  void remember_closed_day_(const EnergyHistoryRecord& record);
+  uint8_t dated_boiler_source_locked_(uint32_t date_key) const;
+  static uint16_t archived_boiler_source_(uint16_t flags) {
+    return (flags >> BOILER_SOURCE_SHIFT) & BOILER_SOURCE_UNCERTAIN;
+  }
+  void finalize_day_locked_(bool continuous_boundary, bool partial);
+  void restore_day_tariff_(bool trusted_restart);
+  void suppress_unsure_day_tariff_();
+  void suppress_changed_boiler_mode_(uint32_t date_key, uint8_t mode);
   bool write_hour_day_record_(uint32_t date_key, bool partial);
   bool write_hour_day_import_record_locked_(uint32_t date_key, uint32_t hour_mask, const EnergyHistoryValues hours[24],
                                             bool rescan = true);
@@ -272,6 +322,16 @@ class OpenQuattEnergyHistory : public Component {
   EnergyHistoryValues last_hour_sample_values_{UNKNOWN_WH, UNKNOWN_WH, UNKNOWN_WH, UNKNOWN_WH,
                                                UNKNOWN_WH, UNKNOWN_WH, UNKNOWN_WH};
   PsramObjectArray<ExternalState, 1U> external_state_storage_{};
+  PsramObjectArray<BoilerJournal, 1U> boiler_storage_{};
+  std::atomic<uint8_t> boiler_cost_mode_{0};
+  // Owned by ESPHome's main loop. HTTP reads only the stored costs and the atomic configuration mode.
+  FixedDayTariff day_tariff_{};
+  bool day_tariff_durable_{true};
+  uint32_t tariff_capture_date_{0};
+  uint32_t boiler_change_date_{0};
+  TariffSampleTime last_tariff_sample_{};
+  uint8_t last_tariff_hour_{0};
+  FixedTariffRates (*fixed_tariff_reader_)(){nullptr};
   StaticSemaphore_t hour_state_mutex_storage_{};
   SemaphoreHandle_t hour_state_mutex_{nullptr};
   size_t pending_sample_count_{0};
@@ -297,6 +357,8 @@ class OpenQuattEnergyHistory : public Component {
   uint32_t stored_day_count_{0};
   uint32_t oldest_date_key_{0};
   uint32_t newest_date_key_{0};
+  uint32_t newest_closed_day_{0};
+  bool archive_source_index_valid_{false};
   uint32_t last_write_timestamp_s_{0};
 };
 

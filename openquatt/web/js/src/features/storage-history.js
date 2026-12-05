@@ -1,3 +1,4 @@
+import { getBoilerCostArchive, normalizeBoilerCostRecord } from "../core/boiler-cost-history.js";
 import { getSetupCompleteState, hasEntity, isEntityActive, isTrendHistoryEnabled } from "../core/app-shared.js";
 import { invokeActionMap } from "../core/action-router.js";
 import { downloadBlobFile, downloadJsonFile } from "../core/browser-utils.js";
@@ -380,6 +381,8 @@ import { t } from "../i18n/index.js";
       energyHistoryImportRange: "",
       energyHistoryImportRecords: [],
       energyHistoryImportHourRecords: [],
+      energyHistoryImportBoilerRecords: [],
+      energyHistoryImportBoilerSourceConflictCount: 0,
       energyHistoryImportDuplicateCount: 0,
       energyHistoryImportSkippedCount: 0,
       energyHistoryImportInvalidCount: 0,
@@ -503,6 +506,23 @@ import { t } from "../i18n/index.js";
 
     const electricalInputWh = parseEnergyHistoryImportWh(record, ENERGY_HISTORY_IMPORT_VALUE_KEYS.electricalInput);
     const heatpumpHeatOutputWh = parseEnergyHistoryImportWh(record, ENERGY_HISTORY_IMPORT_VALUE_KEYS.heatpumpHeatOutput);
+    const boilerSource = record.boiler_source_code ?? 0;
+    if (!Number.isInteger(boilerSource) || boilerSource < 0 || boilerSource > 3) return null;
+    const partial = record.partial === true;
+    if (boilerSource || partial) {
+      const exactWh = key => parseEnergyHistoryImportWh(record, ENERGY_HISTORY_IMPORT_VALUE_KEYS[key], 4294967295);
+      const measured = {
+        electricalInputWh: exactWh("electricalInput"),
+        heatingInputWh: exactWh("heatingInput"),
+        coolingInputWh: exactWh("coolingInput"),
+        heatpumpHeatOutputWh: exactWh("heatpumpHeatOutput"),
+        heatpumpCoolingOutputWh: exactWh("heatpumpCoolingOutput"),
+        boilerHeatOutputWh: exactWh("boilerHeatOutput"),
+        systemHeatOutputWh: exactWh("systemHeatOutput"),
+      };
+      return Object.values(measured).every(value => value === 4294967295) ? null :
+        { dateKey, ...measured, boilerSource, partial, hasFullImportFields: true };
+    }
     if (electricalInputWh === null || heatpumpHeatOutputWh === null) {
       return null;
     }
@@ -690,8 +710,16 @@ import { t } from "../i18n/index.js";
     let dailyRows = [];
     let hourlyRows = [];
     let source = "";
+    let boilerRows = [];
     if (trimmed[0] === "{" || trimmed[0] === "[") {
-      const collected = collectEnergyHistoryImportRows(JSON.parse(trimmed));
+      const payload = JSON.parse(trimmed);
+      const collected = collectEnergyHistoryImportRows(payload);
+      if (Object.hasOwn(payload || {}, "boiler_cost_days")) {
+        if (payload.boiler_cost_model !== 1 || !Array.isArray(payload.boiler_cost_days) || payload.boiler_cost_days.length > 2048) {
+          throw new Error(t("boilerHistory.unavailable"));
+        }
+        boilerRows = payload.boiler_cost_days;
+      }
       dailyRows = collected.dailyRows;
       hourlyRows = collected.hourlyRows;
       source = collected.source;
@@ -719,6 +747,11 @@ import { t } from "../i18n/index.js";
       if (recordsByDate.has(record.dateKey)) {
         duplicates += 1;
       }
+      if (Object.hasOwn(row, "electricity_rate_milli_per_kwh")) {
+        const rate = row.electricity_rate_milli_per_kwh;
+        if (Number.isInteger(rate) && rate >= 0 && rate <= 32766) record.fixedRateMilli = rate;
+        else invalid += 1;
+      }
       recordsByDate.set(record.dateKey, record);
     });
 
@@ -735,13 +768,37 @@ import { t } from "../i18n/index.js";
       hourRecordsByKey.set(key, record);
     });
 
+    const boilerByDate = new Map();
+    const boilerSourceConflicts = new Set();
+    const boilerValueConflicts = new Set();
+    for (const row of boilerRows) {
+      const record = normalizeBoilerCostRecord(row?.date_key, row?.boiler_heat_wh, row?.rate_code);
+      if (!record) {
+        invalid += 1;
+        continue;
+      }
+      const previous = boilerByDate.get(record.dateKey);
+      if (previous) {
+        if (record.electric !== previous.electric) boilerSourceConflicts.add(record.dateKey);
+        else if (record.rateCode !== previous.rateCode || record.heatWh !== previous.heatWh) boilerValueConflicts.add(record.dateKey);
+        else duplicates += 1;
+      } else {
+        boilerByDate.set(record.dateKey, record);
+      }
+    }
     const records = [...recordsByDate.values()].sort((a, b) => a.dateKey - b.dateKey);
     const hourRecords = [...hourRecordsByKey.values()].sort((a, b) => (a.dateKey - b.dateKey) || (a.hour - b.hour));
-    if (!records.length && !hourRecords.length) {
+    for (const dateKey of boilerSourceConflicts) {
+      boilerByDate.delete(dateKey);
+      boilerValueConflicts.delete(dateKey);
+    }
+    if (boilerValueConflicts.size) throw new Error(t("storageHistory.invalidResponse"));
+    const boilerRecords = [...boilerByDate.values()];
+    if (!records.length && !hourRecords.length && !boilerRecords.length && !boilerSourceConflicts.size) {
       throw new Error(t("storageHistory.noSupportedRecords"));
     }
 
-    const dateKeys = [...records.map((record) => record.dateKey), ...hourRecords.map((record) => record.dateKey)].sort((a, b) => a - b);
+    const dateKeys = [...records, ...hourRecords, ...boilerRecords].map(record => record.dateKey).sort((a, b) => a - b);
     const range = dateKeys.length
       ? `${formatEnergyHistoryImportDateKey(dateKeys[0])} t/m ${formatEnergyHistoryImportDateKey(dateKeys[dateKeys.length - 1])}`
       : "";
@@ -749,6 +806,8 @@ import { t } from "../i18n/index.js";
     return {
       records,
       hourRecords,
+      boilerRecords,
+      boilerSourceConflicts: boilerSourceConflicts.size,
       source,
       range,
       duplicates,
@@ -768,6 +827,7 @@ import { t } from "../i18n/index.js";
         record.heatpumpCoolingOutputWh,
         record.boilerHeatOutputWh,
         record.systemHeatOutputWh,
+        ...(record.boilerSource || record.partial ? [record.boilerSource ?? 0, Number(Boolean(record.partial))] : []),
       ].join("|");
     }
     return [
@@ -856,10 +916,17 @@ import { t } from "../i18n/index.js";
     if (result.hourWritten > 0) {
       parts.push(t("storageHistory.importHourDays", { count: result.hourWritten }));
     }
+    if (result.fixedWritten > 0) parts.push(t("tariffBackfill.restored", { count: result.fixedWritten }));
+    if (result.boilerWritten > 0) parts.push(t("boilerHistory.restoreCount", { count: result.boilerWritten }));
     const imported = parts.length
       ? t("storageHistory.importComplete", { records: parts.join(` ${t("common.and")} `) })
       : t("storageHistory.importNone");
     const details = [];
+    if (result.boilerSourceConflicts > 0)
+      details.push(t("boilerHistory.sourceConflictCount", { count: result.boilerSourceConflicts }));
+    if (result.fixedSkipped > 0) details.push(t("tariffBackfill.restoreSkipped", { count: result.fixedSkipped }));
+    if (result.fixedFailed > 0) details.push(t("tariffBackfill.restoreFailed", { count: result.fixedFailed }));
+    if (result.boilerFailed > 0) details.push(t("boilerHistory.restoreFailed", { count: result.boilerFailed }));
     if (result.duplicates > 0) {
       details.push(t("storageHistory.importAlreadyPresent", { count: result.duplicates }));
     }
@@ -902,15 +969,19 @@ import { t } from "../i18n/index.js";
     return line ? line.slice(6) : "";
   }
 
-  export async function refreshEnergyHistoryImportCsrfToken() {
+  export async function refreshEnergyHistoryImportCsrfToken(requireBoilerArchive = false, requireFixedRates = false) {
     if (isDevPreviewEnvironmentForFetches()) {
       return;
     }
-    const response = await fetch(`${getBasePath()}/energy/history?meta=1`, { cache: "no-store" });
+    const response = await fetch(`${getBasePath()}/energy/history?meta=1${requireBoilerArchive || requireFixedRates ? "&costs=1" : ""}`,
+      { cache: "no-store" });
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
     }
-    const token = readEnergyHistoryCsrfToken(await response.text());
+    const raw = await response.text();
+    if (requireBoilerArchive && !getBoilerCostArchive(raw)) throw new Error(t("boilerHistory.unavailable"));
+    if (requireFixedRates && !/^@fixed_backfill\|1\r?$/m.test(raw)) throw new Error(t("tariffBackfill.unavailable"));
+    const token = readEnergyHistoryCsrfToken(raw);
     if (!token) {
       throw new Error(t("storageHistory.csrfMissing"));
     }
@@ -936,6 +1007,8 @@ import { t } from "../i18n/index.js";
       updateEnergyHistoryState({
         energyHistoryImportRecords: parsed.records,
         energyHistoryImportHourRecords: parsed.hourRecords,
+        energyHistoryImportBoilerRecords: parsed.boilerRecords,
+        energyHistoryImportBoilerSourceConflictCount: parsed.boilerSourceConflicts,
         energyHistoryImportSource: parsed.source,
         energyHistoryImportRange: parsed.range,
         energyHistoryImportDuplicateCount: parsed.duplicates,
@@ -967,9 +1040,12 @@ import { t } from "../i18n/index.js";
     if (state.energyHistoryImportBusy || state.busyAction === "lifetimeEnergyHistoryClear") {
       return;
     }
+    const fixedRates = state.energyHistoryImportRecords.filter(record => Number.isInteger(record.fixedRateMilli));
     const lines = [
       ...state.energyHistoryImportRecords.map(formatEnergyHistoryImportRecordLine),
       ...formatEnergyHistoryImportHourDayLines(state.energyHistoryImportHourRecords),
+      ...fixedRates.map(row => `fixedprice|${row.dateKey}|${row.electricalInputWh}|${row.fixedRateMilli}`),
+      ...state.energyHistoryImportBoilerRecords.map(row => `boilercost|${row.dateKey}|${row.heatWh}|${row.rateCode}`),
     ];
     if (!lines.length) {
       state.energyHistoryImportError = t("storageHistory.chooseExportFile");
@@ -995,10 +1071,11 @@ import { t } from "../i18n/index.js";
       return;
     }
 
-    const totals = { written: 0, hourWritten: 0, duplicates: 0, skipped: 0, invalid: 0, unsupported: 0 };
+    const totals = { written: 0, hourWritten: 0, duplicates: 0, skipped: 0, invalid: 0, unsupported: 0,
+      fixedWritten: 0, fixedSkipped: 0, fixedFailed: 0, boilerWritten: 0, boilerFailed: 0, boilerSourceConflicts: 0 };
     let processedLines = 0;
     try {
-      const csrfToken = await refreshEnergyHistoryImportCsrfToken();
+      const csrfToken = await refreshEnergyHistoryImportCsrfToken(state.energyHistoryImportBoilerRecords.length > 0, fixedRates.length > 0);
       const batches = getEnergyHistoryImportLineBatches(lines, csrfToken);
       for (const batch of batches) {
         const result = await postEnergyHistoryImportLines(batch, csrfToken);
@@ -1008,6 +1085,12 @@ import { t } from "../i18n/index.js";
         totals.skipped += Number(result.skipped || 0);
         totals.invalid += Number(result.invalid || 0);
         totals.unsupported += Number(result.unsupported || 0);
+        totals.fixedWritten += Number(result.fixed_written || 0);
+        totals.fixedSkipped += Number(result.fixed_skipped || 0);
+        totals.fixedFailed += Number(result.fixed_failed || 0);
+        totals.boilerWritten += Number(result.boiler_written || 0);
+        totals.boilerSourceConflicts += Number(result.boiler_source_conflicts || 0);
+        totals.boilerFailed += Number(result.boiler_conflicts || 0) + Number(result.boiler_full || 0) + Number(result.boiler_failed || 0);
         processedLines += batch.length;
         updateEnergyHistoryImportProgress(processedLines, lines.length);
       }

@@ -962,6 +962,10 @@ openquatt_energy_history:
   enabled_switch: oq_lifetime_energy_history_switch
   hourly_retention_select: oq_lifetime_energy_hour_retention
   clock: oq_time
+  fixed_tariff_reader: |-
+    using namespace esphome::openquatt_energy_history;
+    return FixedTariffRates{configured_fixed_rate(id(oq_electricity_fixed_tariff).state, 10.0f),
+                            configured_fixed_rate(id(oq_gas_fixed_tariff).state, 25.0f)};
   daily_counters:
     electrical_input: oq_electrical_energy_daily
     heating_input: oq_heating_electrical_energy_daily

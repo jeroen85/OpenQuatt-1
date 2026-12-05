@@ -141,8 +141,11 @@ export const WEB_BUNDLE_BUDGETS = [
     // Single-Duo on dev 53fb0720: +1,799 B raw / +536 B gzip (Node 24.14.1).
     // Fixed tariffs, on-demand market chart and electricity estimate versus dev bfa0eaf1
     // (Node 24.14.1): +13,485 B raw / +5,202 B gzip. The relative gzip limit still applies.
-    raw: 1_620_428,
-    gzipBaselineCeiling: 458_244,
+    // Historical price preview, restore, source coverage and signed stacks:
+    // +29,452 B raw / +10,381 B gzip versus #1051 at 23bfdf2d (Node 24.14.1).
+    raw: 1_654_000,
+    // Preserve daily boiler source and partial status in history backups: +353 B gzip.
+    gzipBaselineCeiling: 477_750,
   },
   // Includes passive-learning cards and the curve editor: ~207.9 kB raw.
   // Dark-theme contrast fixes (accent tokens, heating advice, tooltips, badges and inputs) add ~4.5 kB raw / ~0.8 kB gzip.
@@ -190,5 +193,6 @@ export const WEB_BUNDLE_BUDGETS = [
   // Notes under an overview status row (the Chill line): +105 B raw.
   // Chill branch merged with dev 4446e139: raw 242,700 B, gzip 48,452 B versus dev 46,959 B (+1,493 B,
   // +3.18%; Node 24.4.1). One-time Chill migration ceiling of 48,750 B gzip, as for the JS bundle.
-  { file: "css/openquatt-app.css", raw: 243_082, gzipBaselineCeiling: 48_750 },
+  // Historical pricing form, gas details and responsive cost axis: +1,328 B raw / +295 B gzip versus 23bfdf2d.
+  { file: "css/openquatt-app.css", raw: 243_500, gzipBaselineCeiling: 48_875 },
 ];

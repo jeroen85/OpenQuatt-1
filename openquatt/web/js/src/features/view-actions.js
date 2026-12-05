@@ -1,3 +1,4 @@
+import { applyHistoricalPrices, editHistoricalPrices, previewHistoricalPrices } from "./energy-history-backfill.js";
 import { refreshTariffChart } from "../core/electricity-tariff-forecast.js";
 import { refreshWeatherForecast, suspendWeatherForecast } from "./weather-forecast.js";
 import { isChillConfigured, isTrendHistoryEnabled } from "../core/app-shared.js";
@@ -149,6 +150,9 @@ const viewActionHandlers = {
     }
   },
   "energy-history-unit": (button) => setEnergyHistoryCostMode(button.dataset.energyUnit === "eur"),
+  "preview-history-prices": (button) => void previewHistoricalPrices(button),
+  "edit-history-prices": () => editHistoricalPrices(),
+  "apply-history-prices": () => void applyHistoricalPrices(),
   "shift-energy-history-period": (button) => {
     if (!button.disabled) {
       shiftEnergyHistoryPeriod(state.energyHistoryView || "day", button.dataset.energyHistoryDirection || "1");

@@ -66,13 +66,41 @@ De correctie verhoogt het geschatte verbruik met 140 W per buitenunit zolang
 de heaters actief zijn; bij dezelfde warmteafgifte wordt de COP daardoor lager.
 De extra 140 W wordt niet achteraf aan opgeslagen energie toegevoegd.
 
-### Geschatte stroomkosten
+### Historische energiekosten
 
-Vul je afnameprijs in bij [Tarieven en kosten](instellingen.md#tarieven-en-kosten).
-Kies **€** bij **Verbruik → Resultaten** om de geregistreerde stroom van de gekozen
-periode te vermenigvuldigen met je huidige vaste prijs. De schatting verandert mee
-als je de vaste prijs wijzigt. De beursprijzen en de gasprijs tellen niet mee.
-De energiemetingen in flash blijven ongewijzigd.
+Kies **€** bij **Verbruik → Resultaten** voor de kosten van de geselecteerde
+periode. Bij [Tarieven en kosten](instellingen.md#tarieven-en-kosten) kun je
+historische prijzen toepassen. OpenQuatt vermenigvuldigt de geregistreerde
+stroom per dag met de opgeslagen oude prijs. Een wijziging van het huidige
+tarief heeft geen invloed op deze bedragen.
+
+OpenQuatt bewaart het vaste stroomtarief en de ketelinstellingen zodra de
+controller een betrouwbare lokale dagwissel ziet. Na de volgende dagwissel
+krijgt de afgesloten dag daarmee automatisch kosten. Eén tarief geldt voor
+de hele dag. Een wijziging gaat bij de volgende vastgelegde dag in, ook bij
+zomer- of wintertijd. Een gewisselde of onzekere ketelbron krijgt die dag
+geen ketelschatting.
+
+Een schone herstart kan de vastgelegde instelling hervatten. Bij een
+onverwachte uitval, een onbetrouwbare klok of ontbrekend tarief kan het
+bedrag uitblijven. Gebruik het historische formulier voor oudere, volledige
+dagen die nog een bruikbare meting en passende bron hebben.
+
+Voor gas rekent OpenQuatt met 8,79 kWh nuttige warmte per m³, op basis van
+9,77 kWh per m³ en circa 90% ketelrendement. De kaart toont geschatte m³ en
+kosten uit opgeslagen ketelwarmte. Zonder bruikbare ketelwarmte volgt geen
+schatting. Bij e-cv gebruikt OpenQuatt de oude stroomprijs en rekent het
+met 100% omzetting van stroom in warmte. Die informatieve schatting blijft
+buiten de totale kosten, omdat er geen aparte e-cv-stroommeting is.
+
+De grafiek stapelt stroom en gas waar beide op dezelfde periode beschikbaar
+zijn. Een dagwaarde voor gas blijft op dagniveau. Een streepje staat voor
+een ontbrekend bedrag. Het totaal telt de beschikbare kosten op.
+
+Een energie-export met dagen bevat de toegepaste vaste stroomprijzen en
+ketelschattingen. Bij herstel koppelt OpenQuatt een vaste prijs alleen aan
+een volledige dag met dezelfde geregistreerde stroomhoeveelheid. Het
+Q-archief biedt plaats aan maximaal 2.048 ketelschattingen, één per dag.
 
 ## Verder
 

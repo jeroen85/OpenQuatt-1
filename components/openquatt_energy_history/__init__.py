@@ -9,6 +9,7 @@ CONF_ENABLED_SWITCH = "enabled_switch"
 CONF_CLOCK = "clock"
 CONF_HOURLY_RETENTION_SELECT = "hourly_retention_select"
 CONF_DAILY_COUNTERS = "daily_counters"
+CONF_FIXED_TARIFF_READER = "fixed_tariff_reader"
 DAILY_COUNTER_CHANNELS = (
     "electrical_input",
     "heating_input",
@@ -23,6 +24,7 @@ openquatt_energy_history_ns = cg.esphome_ns.namespace("openquatt_energy_history"
 OpenQuattEnergyHistory = openquatt_energy_history_ns.class_(
     "OpenQuattEnergyHistory", cg.Component
 )
+FixedTariffRates = openquatt_energy_history_ns.class_("FixedTariffRates")
 
 
 CONFIG_SCHEMA = cv.Schema(
@@ -34,6 +36,7 @@ CONFIG_SCHEMA = cv.Schema(
             {cv.Required(channel): cv.use_id(sensor.Sensor) for channel in DAILY_COUNTER_CHANNELS}
         ),
         cv.Optional(CONF_HOURLY_RETENTION_SELECT): cv.use_id(select.Select),
+        cv.Optional(CONF_FIXED_TARIFF_READER): cv.lambda_,
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -56,3 +59,10 @@ async def to_code(config):
     if CONF_HOURLY_RETENTION_SELECT in config:
         hourly_retention_select = await cg.get_variable(config[CONF_HOURLY_RETENTION_SELECT])
         cg.add(var.set_hourly_retention_select(hourly_retention_select))
+
+    if CONF_FIXED_TARIFF_READER in config:
+        # The component samples the configured prices later, on the main loop.
+        reader = await cg.process_lambda(
+            config[CONF_FIXED_TARIFF_READER], [], return_type=FixedTariffRates
+        )
+        cg.add(var.set_fixed_tariff_reader(reader))

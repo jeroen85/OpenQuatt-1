@@ -266,12 +266,19 @@ import { formatDate, formatNumber, formatTime, t } from "../i18n/index.js";
 
     const dailyCount = state.energyHistoryImportRecords.length;
     const hourDayCount = new Set(state.energyHistoryImportHourRecords.map((record) => record.dateKey)).size;
+    const boilerCount = state.energyHistoryImportBoilerRecords.length;
     const recordParts = [];
     if (dailyCount > 0) {
       recordParts.push(t("settingsStorage.importDayRecords", { count: formatNumber(dailyCount, { maximumFractionDigits: 0 }) }));
     }
     if (hourDayCount > 0) {
       recordParts.push(t("settingsStorage.importHourDays", { count: formatNumber(hourDayCount, { maximumFractionDigits: 0 }) }));
+    }
+    const fixedCount = state.energyHistoryImportRecords.filter(record => Number.isInteger(record.fixedRateMilli)).length;
+    if (fixedCount > 0) recordParts.push(t("tariffBackfill.restored", { count: fixedCount }));
+    if (boilerCount > 0) recordParts.push(t("boilerHistory.restoreCount", { count: boilerCount }));
+    if (state.energyHistoryImportBoilerSourceConflictCount > 0) {
+      recordParts.push(t("boilerHistory.restoreSourceConflict", { count: state.energyHistoryImportBoilerSourceConflictCount }));
     }
     if (state.energyHistoryImportRange) {
       recordParts.push(state.energyHistoryImportRange);
@@ -284,7 +291,7 @@ import { formatDate, formatNumber, formatTime, t } from "../i18n/index.js";
     }
 
     const hasFile = Boolean(state.energyHistoryImportFileName);
-    const hasRecords = dailyCount > 0 || hourDayCount > 0;
+    const hasRecords = dailyCount > 0 || hourDayCount > 0 || boilerCount > 0;
     const clearPending = state.busyAction === "lifetimeEnergyHistoryClear";
     const progress = Number(state.energyHistoryImportProgressPercent || 0);
     const importLabel = state.energyHistoryImportBusy

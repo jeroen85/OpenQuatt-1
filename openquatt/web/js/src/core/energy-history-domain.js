@@ -247,6 +247,53 @@ export function getEnergyHistoryRecordValuesFromParts(parts, offset = 0) {
   ]));
 }
 
+export function getEnergyHistoryCostValuesFromParts(parts, offset) {
+  if (parts.length < offset + 3) return {};
+  const cost = part => {
+    const value = Number(part);
+    return part !== "" && Number.isInteger(value) && value >= -1073741823 && value <= 1073741823 ? value : null;
+  };
+  const flags = Number(parts[offset + 2]);
+  return {
+    electricityCostMilli: cost(parts[offset]),
+    electricityCostPartial: (flags & 1) !== 0,
+    ...((flags & 4) ? { electricityCostEstimated: true } : {}),
+  };
+}
+
+export function mergeEnergyHistoryCosts(bucket, record) {
+  const { electricityCostMilli, electricityCostPartial, electricityCostEstimated } = record;
+  if (Number.isFinite(electricityCostMilli))
+    bucket.electricityCostMilli = (bucket.electricityCostMilli ?? 0) + electricityCostMilli;
+  bucket.electricityCostPartial = Boolean(bucket.electricityCostPartial || electricityCostPartial ||
+    (!Number.isFinite(electricityCostMilli) && record.electricalInputWh > 0));
+  if (electricityCostEstimated) bucket.electricityCostEstimated = true;
+  return bucket;
+}
+
+export function getFixedHistoryRates(raw) {
+  const rates = new Map();
+  for (const match of String(raw || "").matchAll(/^@fixedrates\|(\d{8})\|(\d+)\|(\d+)\|/gm)) {
+    const rate = Number(match[3]);
+    if (rate <= 32766) rates.set(`${match[1]}|${match[2]}`, rate);
+  }
+  return rates;
+}
+
+export function getFixedHistoryRate(raw, day, rates = getFixedHistoryRates(raw)) {
+  return day?.electricityCostEstimated ? rates.get(`${day.dateKey}|${day.sequence}`) ?? null : null;
+}
+
+export function applyArchivedFixedRate(hour, rate) {
+  if (!Number.isFinite(rate) || Number.isFinite(hour.electricityCostMilli) || !Number.isFinite(hour.electricalInputWh))
+    return hour;
+  return {
+    ...hour,
+    electricityCostMilli: Math.round(hour.electricalInputWh * rate / 1000),
+    electricityCostEstimated: true,
+  };
+}
+
 export function parseEnergyHistoryLine(line) {
   const value = String(line || "").trim();
   if (!value || value.startsWith("@")) return null;
@@ -257,6 +304,10 @@ export function parseEnergyHistoryLine(line) {
   const flags = Number(parts[2]);
   const parsed = parseEnergyHistoryDateKey(dateKey);
   if (!Number.isFinite(sequence) || !parsed) return null;
+  const costs = getEnergyHistoryCostValuesFromParts(parts, 10);
+  if ((flags & 1) === 0 && parts[3] === "0" && costs.electricityCostMilli === null && !costs.electricityCostPartial) {
+    costs.electricityCostMilli = 0;
+  }
   return {
     sequence,
     dateKey,
@@ -264,8 +315,10 @@ export function parseEnergyHistoryLine(line) {
     month: parsed.month,
     day: parsed.day,
     partial: Boolean(flags & 1),
+    boilerSource: (flags >>> 1) & 3,
     source: "flash",
     ...getEnergyHistoryRecordValuesFromParts(parts, 3),
+    ...costs,
   };
 }
 
@@ -286,6 +339,7 @@ export function parseEnergyHistoryCurrentLine(line) {
     partial: true,
     source: "current",
     ...getEnergyHistoryRecordValuesFromParts(parts, 2),
+    ...getEnergyHistoryCostValuesFromParts(parts, 9),
   };
 }
 
@@ -313,6 +367,7 @@ export function parseEnergyHistoryHourLine(line) {
     tooltipLabel: `${String(hour).padStart(2, "0")}:00 - ${String((hour + 1) % 24).padStart(2, "0")}:00`,
     sortKey: (dateKey * 100) + hour,
     ...getEnergyHistoryRecordValuesFromParts(parts, 4),
+    ...getEnergyHistoryCostValuesFromParts(parts, 12),
   };
 }
 

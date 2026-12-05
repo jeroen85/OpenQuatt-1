@@ -29,9 +29,11 @@ import { renderSettingsBackupSection, renderSettingsTrendSection } from "./stora
 import { renderSettingsWaterSection } from "./water.js";
 import { escapeHtml } from "../core/html.js";
 import { getSettingsSelectModel, getSettingsSwitchModel } from "./field-models.js";
+import { refreshHistoricalPriceAvailability } from "../features/energy-history-backfill.js";
 
 export function patchTariffSettings() {
   if (state.appView === "settings" && state.settingsGroup === "tariffs") patchTariffChart();
+  void refreshHistoricalPriceAvailability();
 }
 
 function renderLearningSettingsLink() {
