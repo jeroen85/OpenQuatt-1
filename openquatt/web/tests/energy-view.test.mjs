@@ -11,6 +11,7 @@ const {
   getEnergyHistoryHeatingInputWh,
   getEnergyHistoryEfficiencyStat,
   getEnergyHistoryPeriodControlModel,
+  getEnergyHistoryPanelModel,
   getEnergyHistoryCalendarBuckets,
   getEnergyHistoryRecords,
   getEnergyHistoryRenderSignature,
@@ -27,39 +28,82 @@ const { getLocale, setLocale } = await import("../js/src/i18n/index.js");
 const { OVERVIEW_ENERGY_COLUMN_CONFIGS } = await import("../js/src/core/config.js");
 const { getEnergyViewEntityKeys } = await import("../js/src/core/entity-sync.js");
 
-test("euro view estimates recorded electricity at the current fixed rate", t => {
+test("cost cards use the selected period rather than the live tariff source", t => {
   const previous = { entities: state.entities, energyHistoryRaw: state.energyHistoryRaw, energyHistoryView: state.energyHistoryView,
     energyHistoryCostMode: state.energyHistoryCostMode, energyHistoryPeriodSelection: state.energyHistoryPeriodSelection };
   t.after(() => Object.assign(state, previous));
   state.energyHistoryView = "day";
+  state.energyHistoryCostMode = true;
+  state.energyHistoryPeriodSelection = { day: "20261125" };
+  state.entities = { electricityFixedTariff: { value: 0.9 } };
+  const day = "@costs|1\n4|20261125|0|1300|1300|0|2000|0|0|2000|260|-2147483648|4";
+  state.energyHistoryRaw = `${day}\n@fixedrates|20261125|4|200|-32768`;
+  assert.equal(getEnergyHistoryPanelModel().costs.electricitySingleRate, 200);
+  state.entities.electricityFixedTariff.value = 0.333;
+  state.energyHistoryRaw = `${day}\n@fixedrates|20261125|5|200|-32768`;
+  assert.equal(getEnergyHistoryPanelModel().costs.electricitySingleRate, null);
+});
+
+test("the day cost chart keeps a gas day whole while kWh keeps its hourly breakdown", t => {
+  const previous = { energyHistoryRaw: state.energyHistoryRaw, energyHistoryView: state.energyHistoryView,
+    energyHistoryCostMode: state.energyHistoryCostMode, energyHistoryPeriodSelection: state.energyHistoryPeriodSelection };
+  t.after(() => Object.assign(state, previous));
+  state.energyHistoryRaw = [
+    "@costs|1", "@boiler_archive|1|2047|1|20261125|20261125|8790|1000|1",
+    "1|20261125|0|800|800|0|2000|0|8790|10790|-100|-2147483648|0",
+    "@hour|8|20261125|2|800|800|0|2000|0|8790|10790|0|-90|-2147483648|0",
+    "@boiler_day|20261125|8790|400",
+  ].join("\n");
+  state.energyHistoryView = "day";
   state.energyHistoryPeriodSelection = { day: "20261125" };
   state.energyHistoryCostMode = true;
-  const bounds = "@bounds|1|20261125|20261125|0|0|0\n";
-  state.energyHistoryRaw = bounds + "1|20261125|0|4000|4000|0|17000|0|8790|25790";
-  state.entities = { electricityFixedTariff: { value: .25 }, gasFixedTariff: { value: 1.5 } };
-  const html = renderEnergyHistoryPanel();
-  assert.match(html, /Geschatte stroomkosten[^]*?€\s1,00[^]*?huidig vast tarief/);
-  assert.match(html, /data-energy-unit="eur" aria-pressed="true"/);
-  assert.doesNotMatch(html, /bar--boiler|bar--heat/);
-  state.energyHistoryRaw = bounds + "1|20261125|0|0|0|0|0|0|8790|8790";
-  assert.match(renderEnergyHistoryPanel(), /Geschatte stroomkosten[^]*?€\s0,00/);
-  state.energyHistoryRaw = bounds + "1|20261125|0|-1|-1|0|0|0|8790|8790";
-  assert.match(renderEnergyHistoryPanel(), /Geschatte stroomkosten[^]*?>—<\/strong>/);
-  const hourBounds = "@bounds|0|0|0|1|20261125|20261125\n";
-  const hour = wh => `@hour|8|20261125|2|${wh}|${wh}|0|0|0|1000|1000|0`;
-  state.energyHistoryRaw = hourBounds + hour(-1);
-  assert.match(renderEnergyHistoryPanel(), /Geschatte stroomkosten[^]*?>—<\/strong>/);
-  state.energyHistoryRaw = hourBounds + hour(0);
-  const zeroHour = renderEnergyHistoryPanel();
-  assert.match(zeroHour, /Geschatte stroomkosten[^]*?€\s0,00/);
-  assert.match(zeroHour, /02:00 - 03:00 · €\s0,00/);
-  assert.match(zeroHour, /03:00 - 04:00 · —/);
-  state.energyHistoryView = "week";
-  state.energyHistoryPeriodSelection = { week: "20261123" };
-  state.energyHistoryRaw = hourBounds + hour(-1);
-  assert.match(renderEnergyHistoryPanel(), /Geschatte stroomkosten[^]*?>—<\/strong>/);
-  state.entities.electricityFixedTariff.value = 0;
-  assert.doesNotMatch(renderEnergyHistoryPanel(), /data-energy-unit="eur"|Geschatte stroomkosten/);
+  const costDay = getEnergyHistoryPanelModel();
+  assert.equal(costDay.buckets.length, 1);
+  assert.equal(costDay.buckets[0].electricityCostMilli, -100);
+  assert.equal(costDay.buckets[0].gasCostMilli, 400);
+  state.energyHistoryCostMode = false;
+  const hourly = getEnergyHistoryPanelModel();
+  assert.equal(hourly.buckets.length, 24);
+  assert.equal(hourly.buckets[2].gasCostMilli, undefined);
+
+  state.energyHistoryCostMode = true;
+  state.energyHistoryView = "all";
+  state.energyHistoryRaw = state.energyHistoryRaw.split("\n").filter(line => !line.startsWith("1|") && !line.startsWith("@hour")).join("\n");
+  const restored = getEnergyHistoryPanelModel();
+  assert.equal(restored.buckets.find(bucket => bucket.year === 2026).gasCostMilli, 400);
+  assert.equal(restored.gas.missingElectricity, true);
+});
+
+test("gas-only day and week totals use zero only for recorded complete electricity", t => {
+  const previous = { energyHistoryRaw: state.energyHistoryRaw, energyHistoryView: state.energyHistoryView,
+    energyHistoryCostMode: state.energyHistoryCostMode, energyHistoryPeriodSelection: state.energyHistoryPeriodSelection };
+  t.after(() => Object.assign(state, previous));
+  state.energyHistoryCostMode = true;
+  state.energyHistoryPeriodSelection = { day: "20261125", week: "20261123" };
+
+  const gasDay = (wh, partial, costFlags = 0) => [
+    "@costs|1", "@boiler_archive|1|2047|1|20261125|20261125|8790|1000|1",
+    `1|20261125|${partial}|${wh}|0|0|0|0|17580|17580|-2147483648|-2147483648|${costFlags}`,
+    "@boiler_day|20261125|17580|1250",
+  ].join("\n");
+
+  for (const view of ["day", "week"]) {
+    state.energyHistoryView = view;
+    state.energyHistoryRaw = gasDay("0", 0);
+    const model = getEnergyHistoryPanelModel();
+    assert.equal(model.costs.electricityCostMilli, 0, view);
+    assert.equal(model.gas.missingElectricity, false, view);
+    assert.match(renderEnergyHistoryPanel(model), /Stroomkosten[^]*?€\s0,00[^]*?Totale kosten[^]*?€\s2,50/);
+    if (view === "week") assert.equal(model.buckets[0].electricityCostMilli, undefined);
+  }
+
+  for (const raw of [gasDay("0", 1), gasDay("0", 0, 1), gasDay("", 0), gasDay("200", 0)]) {
+    state.energyHistoryRaw = raw;
+    const model = getEnergyHistoryPanelModel();
+    assert.equal(model.costs.electricityCostMilli, undefined);
+    assert.equal(model.gas.missingElectricity, true);
+    assert.match(renderEnergyHistoryPanel(model), /Stroomkosten[^]*?—[^]*?Totale kosten[^]*?€\s2,50/);
+  }
 });
 
 test("next period is disabled at the latest period and enabled for earlier periods", () => {

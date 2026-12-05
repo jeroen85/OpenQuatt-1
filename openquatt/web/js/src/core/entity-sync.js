@@ -460,7 +460,7 @@ import { fetchWithTimeout } from "./browser-utils.js";
         ...getPrimeBaseKeys(),
         ...(view === "energy" ? INITIAL_OVERVIEW_READY_KEYS : []),
         ...getEnergyViewEntityKeys(),
-        ...(view === "results" ? [...ENERGY_HISTORY_VIEW_KEYS, "electricityFixedTariff"] : []),
+        ...(view === "results" ? ENERGY_HISTORY_VIEW_KEYS : []),
       ])];
     }
     return [...new Set([

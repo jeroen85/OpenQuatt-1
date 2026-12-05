@@ -188,6 +188,7 @@ export function renderSettingsChoiceOption({ key, option, model = getSettingsSel
 }
 
 function getSettingsSelectOptionLabel(key, option) {
+  if (key === "boilerHistoryFuel") return t(option === "Electric boiler" ? "boilerHistory.electric" : "boilerHistory.gas");
   if (key === "hpOperationMode" && option === "") return t("common.unknown");
   if (key === "silentModeOverride") {
     if (option === "Off") return t("common.off");
