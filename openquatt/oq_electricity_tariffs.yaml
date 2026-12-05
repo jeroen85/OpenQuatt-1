@@ -3,7 +3,13 @@ esphome:
   on_boot:
     priority: 300
     then:
-      - lambda: oq_electricity_tariffs::setup_forecast_endpoint();
+      - lambda: |-
+          oq_electricity_tariffs::setup_forecast_endpoint();
+          id(oq_energy_history_endpoint).set_fixed_tariff_reader([] {
+            using namespace esphome::openquatt_energy_history;
+            return FixedTariffRates{configured_fixed_rate(id(oq_electricity_fixed_tariff).state, 10.0f),
+                                    configured_fixed_rate(id(oq_gas_fixed_tariff).state, 25.0f)};
+          });
 
 select:
   - platform: template

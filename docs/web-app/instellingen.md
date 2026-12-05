@@ -273,6 +273,9 @@ Volg de dagmeting en het woningmodel op de pagina [Leren](leren.md).
 
 Vul de vaste stroomprijs per kWh en gasprijs per m³ in, inclusief energiebelasting,
 leveranciersopslag en btw. Laat een onbekend actueel tarief op 0 staan.
+OpenQuatt legt de vaste tarieven vast bij een betrouwbare dagwissel en
+berekent daarmee de kosten bij afsluiting van die dag. Nieuwe tarieven
+gelden vanaf de volgende dagsnapshot.
 
 Open **Nederlandse kwartierprijzen** om de Nederlandse beursprijzen via de controller
 op te halen bij [Energy-Charts.info](https://api.energy-charts.info/). De grafiek toont
@@ -280,7 +283,7 @@ vandaag en morgen zodra de prijzen beschikbaar zijn. Elke balk staat voor één
 kwartier in Nederlandse tijd. Met de pijltjestoetsen of door een balk aan te wijzen
 lees je tijd en prijs af. De beursprijs is vóór belasting, leveranciersopslag en btw.
 
-Onder **Historie → Historische prijzen toepassen** kies je één afgesloten
+Onder **Historie → Historische prijzen toepassen** vul je ontbrekende oude kosten aan. Kies één afgesloten
 periode van maximaal 366 dagen. Vul de oude stroomprijs per kWh, de gasprijs
 per m³ of beide in. Gebruik de afnameprijs inclusief btw en heffingen.
 Een leeg veld sla je over. Een ingevulde 0 is een tarief van nul.

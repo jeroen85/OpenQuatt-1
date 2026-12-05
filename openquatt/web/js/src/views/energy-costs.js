@@ -31,19 +31,26 @@ export function getGasCostHistory(boilerRecords, archive, days) {
   if (!archive) return null;
   const byDate = new Map(boilerRecords.map(record => [record.dateKey, record]));
   const estimates = new Map();
+  const gasInapplicable = days.filter(day => day.boilerSource >= 2).map(day => day.dateKey);
   let quantity = 0, costMilli = 0;
   for (const record of boilerRecords) {
-    if (record.electric) continue;
+    if (record.electric) {
+      gasInapplicable.push(record.dateKey);
+      continue;
+    }
     const estimate = estimateBoilerCost(record, archive);
     estimates.set(record.dateKey, estimate.costMilli);
     quantity += estimate.quantity;
     costMilli += estimate.costMilli;
   }
-  const unpriced = days.filter(day => !byDate.has(day.dateKey) && (day.partial || day.boilerHeatOutputWh !== 0));
-  if (!estimates.size && (archive.active !== 1 || (byDate.size && !unpriced.length))) return null;
+  const gasPossible = days.filter(day => day.boilerSource !== 2 && day.boilerSource !== 3);
+  const unpriced = gasPossible.filter(day => !byDate.has(day.dateKey) && (day.partial || day.boilerHeatOutputWh !== 0));
+  const hasRecordedGasSource = gasPossible.some(day => day.boilerSource === 1);
+  if (!estimates.size && ((archive.active !== 1 && !hasRecordedGasSource) ||
+      (days.length > 0 && !gasPossible.length) || (byDate.size && !unpriced.length))) return null;
   const electricityByDate = new Map(days.filter(day => day.source !== "hour-summary").map(day => [day.dateKey, day.electricityCostMilli]));
   return {
-    estimates, byDate,
+    estimates, gasInapplicable,
     missing: unpriced.map(day => day.dateKey),
     quantity,
     costMilli: estimates.size ? costMilli : null,
@@ -61,10 +68,10 @@ export function addGasCostBuckets(buckets, gas) {
     amounts.set(bucket, (amounts.get(bucket) ?? 0) + amount);
   }
   const missing = new Set(gas.missing.map(key));
-  const electric = new Set([...gas.byDate.values()].filter(record => record.electric).map(record => key(record.dateKey)));
+  const gasInapplicable = new Set(gas.gasInapplicable.map(key));
   return buckets.map(bucket => {
     const period = key(bucket.dateKey);
-    const gasApplicable = amounts.has(period) || missing.has(period) || !electric.has(period);
+    const gasApplicable = amounts.has(period) || missing.has(period) || !gasInapplicable.has(period);
     return { ...bucket, gasApplicable, gasCostMilli: amounts.get(period), gasCostPartial: missing.has(period) };
   });
 }

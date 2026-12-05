@@ -154,6 +154,7 @@ function previewDayText(day, plan) {
   } else {
     if (day.reason === "already") return t("boilerHistory.already");
     if (day.reason === "sourceConflictDay") return t("boilerHistory.sourceConflictDay");
+    if (day.reason === "uncertainSourceDay") return t("boilerHistory.uncertainSourceDay");
     if (day.reason) return t("boilerHistory.missing");
   }
   const cost = formatNumber(costMilli / 1000, { style: "currency", currency: "EUR", maximumFractionDigits: 2 });

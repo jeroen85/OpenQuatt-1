@@ -30,9 +30,11 @@ constexpr uint32_t SHUTDOWN_LOCK_TIMEOUT_MS = 200U;
 constexpr char SHUTDOWN_NAMESPACE[] = "oq_energy";
 constexpr char CLEAN_SHUTDOWN_KEY[] = "clean_shutdown";
 constexpr uint8_t CLEAN_SHUTDOWN_VERSION = 1U;
+constexpr uint8_t CLEAN_TARIFF_SHUTDOWN_VERSION = 2U;
 
-bool consume_clean_shutdown_marker(bool& stale_marker) {
+bool consume_clean_shutdown_marker(bool& stale_marker, bool* tariff_clean = nullptr) {
   stale_marker = true;
+  if (tariff_clean) *tariff_clean = false;
   nvs_handle_t handle;
   if (nvs_open(SHUTDOWN_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
     return false;
@@ -43,18 +45,45 @@ bool consume_clean_shutdown_marker(bool& stale_marker) {
   const bool erased = erase_result == ESP_OK && nvs_commit(handle) == ESP_OK;
   nvs_close(handle);
   stale_marker = !erased && erase_result != ESP_ERR_NVS_NOT_FOUND;
-  return read && erased && marker == CLEAN_SHUTDOWN_VERSION && esp_reset_reason() == ESP_RST_SW;
+  const bool clean = read && erased && esp_reset_reason() == ESP_RST_SW;
+  if (tariff_clean) *tariff_clean = clean && marker == CLEAN_TARIFF_SHUTDOWN_VERSION;
+  return clean && (marker == CLEAN_SHUTDOWN_VERSION || marker == CLEAN_TARIFF_SHUTDOWN_VERSION);
 }
 
-bool save_clean_shutdown_marker() {
+bool save_clean_shutdown_marker(bool tariff_clean) {
   nvs_handle_t handle;
   if (nvs_open(SHUTDOWN_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
     return false;
   }
-  const bool saved =
-      nvs_set_u8(handle, CLEAN_SHUTDOWN_KEY, CLEAN_SHUTDOWN_VERSION) == ESP_OK && nvs_commit(handle) == ESP_OK;
+  const auto version = tariff_clean ? CLEAN_TARIFF_SHUTDOWN_VERSION : CLEAN_SHUTDOWN_VERSION;
+  const bool saved = nvs_set_u8(handle, CLEAN_SHUTDOWN_KEY, version) == ESP_OK && nvs_commit(handle) == ESP_OK;
   nvs_close(handle);
   return saved;
+}
+
+constexpr char DAY_TARIFF_KEY[] = "day_tariff_v1";
+
+FixedDayTariff load_fixed_day_tariff() {
+  nvs_handle_t handle;
+  if (nvs_open(SHUTDOWN_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) return {};
+  FixedDayTariff snapshot{};
+  size_t bytes = sizeof(snapshot);
+  const auto result = nvs_get_blob(handle, DAY_TARIFF_KEY, &snapshot, &bytes);
+  nvs_close(handle);
+  if (result != ESP_OK || bytes != sizeof(snapshot) || snapshot.version != 1 || snapshot.reserved != 0 ||
+      !energy_history_date_valid(snapshot.date) || snapshot.boiler_mode > 2 ||
+      !fixed_history_rate_valid(snapshot.rates.electricity) || !fixed_history_rate_valid(snapshot.rates.gas))
+    return {};
+  return snapshot;
+}
+
+bool save_fixed_day_tariff(const FixedDayTariff& snapshot) {
+  nvs_handle_t handle;
+  if (nvs_open(SHUTDOWN_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) return false;
+  const bool committed =
+      nvs_set_blob(handle, DAY_TARIFF_KEY, &snapshot, sizeof(snapshot)) == ESP_OK && nvs_commit(handle) == ESP_OK;
+  nvs_close(handle);
+  return committed;
 }
 
 class HourStateLock {
@@ -369,7 +398,8 @@ class OpenQuattEnergyHistoryRequestHandler : public AsyncWebHandler {
 };
 
 void OpenQuattEnergyHistory::setup() {
-  this->mark_boot_recovery_ = !consume_clean_shutdown_marker(this->stale_shutdown_marker_);
+  bool tariff_clean = false;
+  this->mark_boot_recovery_ = !consume_clean_shutdown_marker(this->stale_shutdown_marker_, &tariff_clean);
   this->hour_state_mutex_ = xSemaphoreCreateMutexStatic(&this->hour_state_mutex_storage_);
   if (this->hour_state_mutex_ == nullptr) {
     ESP_LOGE(TAG, "Could not initialize the energy history mutex");
@@ -419,6 +449,7 @@ void OpenQuattEnergyHistory::setup() {
     ESP_LOGW(TAG, "Boiler cost history unavailable: PSRAM allocation or flash read failed");
   }
 
+  this->restore_day_tariff_(tariff_clean);
   this->setup_daily_counters_();
   web_server_base::global_web_server_base->add_handler(new OpenQuattEnergyHistoryRequestHandler(this));
 }
@@ -449,7 +480,9 @@ void OpenQuattEnergyHistory::on_shutdown() {
       return;
     }
   }
-  if (!save_clean_shutdown_marker()) {
+  const bool tariff_clean = this->day_tariff_durable_ || save_fixed_day_tariff(this->day_tariff_);
+  if (!tariff_clean) ESP_LOGW(TAG, "Could not confirm fixed tariff state at shutdown");
+  if (!save_clean_shutdown_marker(tariff_clean)) {
     ESP_LOGW(TAG, "Could not save energy history shutdown marker");
   }
 }
@@ -466,6 +499,9 @@ bool OpenQuattEnergyHistory::flush_current_day_locked_(bool require_complete_flu
   if (!this->enabled_() || !this->has_current_day_ || !record_has_values_(this->current_values_)) {
     return false;
   }
+  if (!this->archive_source_index_valid_) this->scan_archive_();
+  const auto archived = this->day_archive_state_locked_(this->active_date_key_);
+  if (archived != DayArchiveState::OPEN) return archived == DayArchiveState::CLOSED;
   const bool day_written = this->write_record_(this->active_date_key_, this->current_values_, true);
   const bool hours_written = this->write_hour_day_record_(this->active_date_key_, true);
   return require_complete_flush ? (day_written && hours_written) : (day_written || hours_written);
@@ -914,6 +950,9 @@ bool OpenQuattEnergyHistory::scan_archive_() {
     return false;
   }
   std::memset(this->state_()->stored_day_bitmap, 0, sizeof(this->state_()->stored_day_bitmap));
+  std::memset(this->state_()->boiler_source_bitmaps, 0, sizeof(this->state_()->boiler_source_bitmaps));
+  this->archive_source_index_valid_ = this->is_partition_ready_();
+  this->newest_closed_day_ = 0;
   if (!this->is_partition_ready_()) {
     this->record_count_ = 0;
     this->stored_day_count_ = 0;
@@ -935,9 +974,12 @@ bool OpenQuattEnergyHistory::scan_archive_() {
 
   for (uint32_t slot_index = 0; slot_index < this->flash_slot_count_; ++slot_index) {
     EnergyHistoryRecord record{};
-    if (!this->read_record_(slot_index, &record) || !this->record_valid_(record)) {
+    if (!this->read_record_(slot_index, &record)) {
+      this->archive_source_index_valid_ = false;
       continue;
     }
+    if (!this->record_valid_(record)) continue;
+    this->remember_closed_day_(record);
     if (!date_bitmap_get_(this->state_()->stored_day_bitmap, record.date_key)) {
       date_bitmap_set_(this->state_()->stored_day_bitmap, record.date_key);
       ++stored_day_count;
@@ -1024,14 +1066,27 @@ bool OpenQuattEnergyHistory::scan_hour_archive_() {
 }
 
 bool OpenQuattEnergyHistory::write_record_(uint32_t date_key, const EnergyHistoryValues& values, bool partial,
-                                           bool rescan, bool require_enabled) {
+                                           bool rescan, bool require_enabled, int16_t closed_day_rate,
+                                           uint16_t boiler_source) {
   if ((require_enabled && !this->enabled_()) || !this->is_partition_ready_() || this->flash_slot_count_ == 0U ||
-      !this->time_is_valid_() || !date_key_valid_(date_key) || !record_has_values_(values)) {
+      !this->archive_source_index_valid_ || !this->time_is_valid_() || !date_key_valid_(date_key) ||
+      !record_has_values_(values)) {
     return false;
   }
 
+  uint8_t slot_buffer[FLASH_SLOT_SIZE];
+  const uint32_t slot_count = static_cast<uint32_t>(this->flash_slot_count_);
+  // A torn NOR write can leave a programmed slot with no valid CRC. Never reuse
+  // it without erasing its sector, including after a reboot found only the last good record.
+  while (this->next_sequence_ % (FLASH_SECTOR_SIZE / FLASH_SLOT_SIZE) != 0U) {
+    const auto offset = BASE_OFFSET + (this->next_sequence_ % slot_count) * FLASH_SLOT_SIZE;
+    if (esp_partition_read_raw(this->flash_partition_, offset, slot_buffer, sizeof(slot_buffer)) != ESP_OK)
+      return false;
+    if (std::all_of(std::begin(slot_buffer), std::end(slot_buffer), [](uint8_t byte) { return byte == 0xFFU; })) break;
+    ++this->next_sequence_;
+  }
   const uint32_t sequence = this->next_sequence_;
-  const uint32_t slot_index = sequence % static_cast<uint32_t>(this->flash_slot_count_);
+  const uint32_t slot_index = sequence % slot_count;
   const uint32_t slot_offset = BASE_OFFSET + (slot_index * FLASH_SLOT_SIZE);
   bool sector_erased = false;
   if ((slot_offset - BASE_OFFSET) % FLASH_SECTOR_SIZE == 0) {
@@ -1047,25 +1102,34 @@ bool OpenQuattEnergyHistory::write_record_(uint32_t date_key, const EnergyHistor
   EnergyHistoryRecord record{};
   record.magic = RECORD_MAGIC;
   record.version = RECORD_VERSION;
-  record.flags = partial ? FLAG_PARTIAL : 0U;
+  record.flags = (partial ? FLAG_PARTIAL : 0U) | (boiler_source << BOILER_SOURCE_SHIFT);
   record.sequence = sequence;
   record.date_key = date_key;
   record.write_timestamp_s = static_cast<uint32_t>(this->current_time_ms_() / 1000ULL);
   record.values = values;
   record.crc32 = record_crc_(record);
 
-  uint8_t slot_buffer[FLASH_SLOT_SIZE];
   std::memset(slot_buffer, 0xFF, sizeof(slot_buffer));
   std::memcpy(slot_buffer, &record, sizeof(record));
+  if (!partial && !this->flash_partition_->encrypted &&
+      estimate_fixed_history_cost(values.electrical_input_wh, closed_day_rate, 1000, false).estimated) {
+    DailyCosts rates{closed_day_rate, UNKNOWN_RATE, 0};
+    rates.checksum = fixed_history_checksum(record.crc32, rates);
+    std::memcpy(slot_buffer + sizeof(record), &rates, sizeof(rates));
+  }
   const esp_err_t write_result =
       esp_partition_write(this->flash_partition_, slot_offset, slot_buffer, sizeof(slot_buffer));
   if (write_result != ESP_OK) {
     ESP_LOGW(TAG, "Could not write energy history slot %u: %s", static_cast<unsigned>(slot_index),
              esp_err_to_name(write_result));
-    if (sector_erased && !rescan) {
-      this->scan_archive_();
+    EnergyHistoryRecord stored{};
+    if (!this->read_record_(slot_index, &stored) || std::memcmp(&record, &stored, sizeof(record)) != 0) {
+      if (sector_erased) this->scan_archive_();
+      return false;
     }
-    return false;
+    // The energy record survived a failed acknowledgement. Try to complete a
+    // missing compatible tariff extension without ever modifying its measurements.
+    if (!partial && closed_day_rate != UNKNOWN_RATE) this->write_fixed_rate_(slot_index, stored, closed_day_rate);
   }
 
   if (rescan || sector_erased) {
@@ -1073,6 +1137,7 @@ bool OpenQuattEnergyHistory::write_record_(uint32_t date_key, const EnergyHistor
   } else {
     ++this->next_sequence_;
     date_bitmap_set_(this->state_()->stored_day_bitmap, date_key);
+    this->remember_closed_day_(record);
   }
   return true;
 }
@@ -1410,6 +1475,107 @@ uint32_t OpenQuattEnergyHistory::observe_daily_date_(const ESPTime& now) {
   return date_key;
 }
 
+void OpenQuattEnergyHistory::set_boiler_cost_mode(uint8_t mode) {
+  const uint8_t previous = this->boiler_cost_mode_.exchange(mode, std::memory_order_relaxed);
+  if (!this->clock_ || previous == 0 || previous == mode) return;
+  const auto now = this->clock_->now();
+  if (!now.is_valid()) return;
+  const uint32_t date = static_cast<uint32_t>(now.year) * 10000U + now.month * 100U + now.day_of_month;
+  if (date == this->tariff_capture_date_ || date == this->day_tariff_.date) this->boiler_change_date_ = date;
+  this->suppress_changed_boiler_mode_(date, mode);
+}
+
+void OpenQuattEnergyHistory::restore_day_tariff_(bool trusted_restart) {
+  this->day_tariff_ = load_fixed_day_tariff();
+  if (!trusted_restart && this->day_tariff_.date != 0) {
+    // A power cut can interrupt a mode/clock invalidation. Keep the date guard but
+    // require a new witnessed day rather than reusing an uncertain in-progress price.
+    this->day_tariff_.rates = {};
+    this->day_tariff_.boiler_mode = 0;
+    this->day_tariff_durable_ = false;
+  }
+}
+
+void OpenQuattEnergyHistory::suppress_unsure_day_tariff_() {
+  if (this->day_tariff_.date != this->active_date_key_ ||
+      (this->day_tariff_.rates.electricity == UNKNOWN_RATE && this->day_tariff_.rates.gas == UNKNOWN_RATE))
+    return;
+  this->day_tariff_.rates = {};
+  this->day_tariff_.boiler_mode = 0;
+  this->day_tariff_durable_ = save_fixed_day_tariff(this->day_tariff_);
+  if (!this->day_tariff_durable_) ESP_LOGW(TAG, "Could not persist interrupted fixed tariff day");
+}
+
+void OpenQuattEnergyHistory::suppress_changed_boiler_mode_(uint32_t date_key, uint8_t mode) {
+  if (this->day_tariff_.date != date_key || this->day_tariff_.boiler_mode == 0 || this->day_tariff_.boiler_mode == mode)
+    return;
+  this->day_tariff_.boiler_mode = 0;
+  this->day_tariff_durable_ = save_fixed_day_tariff(this->day_tariff_);
+  if (!this->day_tariff_durable_) ESP_LOGW(TAG, "Could not persist mixed boiler type for this day");
+}
+
+void OpenQuattEnergyHistory::remember_closed_day_(const EnergyHistoryRecord& record) {
+  if ((record.flags & FLAG_PARTIAL) != 0U) return;
+  this->newest_closed_day_ = std::max(this->newest_closed_day_, record.date_key);
+  const uint16_t source = archived_boiler_source_(record.flags);
+  for (size_t bit = 0; bit < 2; ++bit) {
+    if ((source & (1U << bit)) != 0U) date_bitmap_set_(this->state_()->boiler_source_bitmaps[bit], record.date_key);
+  }
+}
+
+uint8_t OpenQuattEnergyHistory::dated_boiler_source_locked_(uint32_t date_key) const {
+  const bool gas = date_bitmap_get_(this->state_()->boiler_source_bitmaps[0], date_key);
+  const bool electric = date_bitmap_get_(this->state_()->boiler_source_bitmaps[1], date_key);
+  return gas | (static_cast<uint8_t>(electric) << 1U);
+}
+
+OpenQuattEnergyHistory::DayArchiveState OpenQuattEnergyHistory::day_archive_state_locked_(uint32_t date_key) const {
+  if (!this->is_partition_ready_() || !this->archive_source_index_valid_) return DayArchiveState::UNAVAILABLE;
+  if (date_key == this->newest_closed_day_) return DayArchiveState::CLOSED;
+  if (date_key > this->newest_closed_day_ || !date_bitmap_get_(this->state_()->stored_day_bitmap, date_key))
+    return DayArchiveState::OPEN;
+  const uint32_t end = this->next_sequence_;
+  const uint32_t begin = end > this->flash_slot_count_ ? end - this->flash_slot_count_ : 0U;
+  for (uint32_t cursor = end; cursor > begin; --cursor) {
+    const uint32_t sequence = cursor - 1U;
+    EnergyHistoryRecord record{};
+    if (!this->read_record_(sequence % this->flash_slot_count_, &record)) return DayArchiveState::UNAVAILABLE;
+    if (this->record_valid_(record) && record.sequence == sequence && record.date_key == date_key &&
+        (record.flags & FLAG_PARTIAL) == 0U) {
+      return DayArchiveState::CLOSED;
+    }
+  }
+  return DayArchiveState::OPEN;
+}
+
+void OpenQuattEnergyHistory::finalize_day_locked_(bool continuous_boundary, bool partial) {
+  if (!this->archive_source_index_valid_) this->scan_archive_();
+  const auto date_key = this->active_date_key_;
+  if (this->day_archive_state_locked_(date_key) != DayArchiveState::OPEN) return;
+  const bool priced = continuous_boundary && this->day_tariff_.date == date_key;
+  const auto rates = priced ? this->day_tariff_.rates : FixedTariffRates{};
+  const auto mode = priced ? this->day_tariff_.boiler_mode : 0U;
+  const uint16_t source = mode != 0 ? mode : this->day_tariff_.date == date_key ? BOILER_SOURCE_UNCERTAIN : 0U;
+  this->write_hour_day_record_(date_key, partial);
+  if (!this->write_record_(date_key, this->current_values_, partial, true, true, rates.electricity, source)) return;
+
+  const bool electric = mode == 2;
+  const int16_t rate = electric ? rates.electricity : rates.gas;
+  if (!mode || rate == UNKNOWN_RATE || !this->boiler_storage_) return;
+  if (this->next_sequence_ == 0) return;
+  const uint32_t sequence = this->next_sequence_ - 1U;
+  EnergyHistoryRecord record{};
+  if (!this->read_record_(sequence % this->flash_slot_count_, &record) || !this->record_valid_(record) ||
+      record.sequence != sequence || record.date_key != date_key || (record.flags & FLAG_PARTIAL) != 0U)
+    return;
+  const BoilerCostDay row{date_key, record.values.boiler_heat_output_wh,
+                          static_cast<uint32_t>(rate) | (electric ? BOILER_ELECTRIC_FLAG : 0U)};
+  if (!boiler_cost_day_valid(row)) return;
+  const auto result = this->append_boiler_day_locked_(row);
+  if (result == BoilerCostWrite::FULL || result == BoilerCostWrite::ERROR)
+    ESP_LOGW(TAG, "Could not store fixed boiler costs for %u", static_cast<unsigned>(date_key));
+}
+
 void OpenQuattEnergyHistory::capture_day_totals() {
   if (!this->runtime_storage_ready() || !this->enabled_() || this->clock_ == nullptr) {
     return;
@@ -1437,7 +1603,12 @@ void OpenQuattEnergyHistory::capture_day_totals() {
     std::memmove(pending, pending + 1, (PENDING_SAMPLE_CAPACITY - 1) * sizeof(*pending));
     --this->pending_sample_count_;
   }
-  pending[this->pending_sample_count_++] = PendingSample{date_key, static_cast<uint8_t>(now.hour), values};
+  const TariffSampleTime time{static_cast<uint32_t>(now.timestamp), millis()};
+  const auto rates = this->fixed_tariff_reader_ ? this->fixed_tariff_reader_() : FixedTariffRates{};
+  const auto mode = this->boiler_cost_mode_.load(std::memory_order_relaxed);
+  this->tariff_capture_date_ = date_key;
+  pending[this->pending_sample_count_++] =
+      PendingSample{date_key, static_cast<uint8_t>(now.hour), values, time, rates, mode};
   this->service_pending_history_();
 }
 
@@ -1445,6 +1616,22 @@ void OpenQuattEnergyHistory::apply_sample_locked_(const PendingSample& sample) {
   const uint32_t date_key = sample.date_key;
   const uint8_t hour = sample.hour;
   const auto& values = sample.values;
+  const bool clock_changed = this->has_current_day_ && this->fixed_tariff_reader_ &&
+                             !tariff_clock_agrees(this->last_tariff_sample_, sample.time);
+  if (this->has_current_day_ && date_key < this->active_date_key_) {
+    this->suppress_unsure_day_tariff_();
+    if (this->day_archive_state_locked_(date_key) != DayArchiveState::OPEN) return;
+    // Resume an open date after clock correction without closing the erroneous future date.
+    this->has_current_day_ = false;
+    this->has_last_hour_sample_ = false;
+  } else if (clock_changed) {
+    this->suppress_unsure_day_tariff_();
+  }
+  if (!this->has_current_day_ && this->day_tariff_.date > date_key) {
+    if (this->day_archive_state_locked_(date_key) != DayArchiveState::OPEN) return;
+    this->day_tariff_ = FixedDayTariff{date_key};
+    this->day_tariff_durable_ = save_fixed_day_tariff(this->day_tariff_);
+  }
   const bool starts_new_day_or_boot = !this->has_last_hour_sample_ || this->last_hour_sample_date_key_ != date_key;
   if (starts_new_day_or_boot) {
     this->restore_current_day_hours_(date_key, hour, values, this->mark_boot_recovery_);
@@ -1454,10 +1641,23 @@ void OpenQuattEnergyHistory::apply_sample_locked_(const PendingSample& sample) {
   }
 
   if (this->has_current_day_ && this->active_date_key_ != date_key) {
-    this->write_hour_day_record_(this->active_date_key_, false);
-    this->write_record_(this->active_date_key_, this->current_values_, false);
+    const bool boundary = this->last_tariff_hour_ == 23 && hour == 0 &&
+                          energy_history_is_next_day(this->active_date_key_, date_key) &&
+                          continuous_tariff_time(this->last_tariff_sample_, sample.time);
+    this->finalize_day_locked_(boundary, clock_changed);
+    if (boundary && this->fixed_tariff_reader_ && date_key > this->day_tariff_.date) {
+      // Pin the first sample, even if a tariff changes while the archive mutex is busy.
+      const uint8_t mode = this->boiler_change_date_ == date_key ? uint8_t{0} : sample.boiler_mode;
+      const FixedDayTariff snapshot{date_key, sample.rates, mode};
+      this->day_tariff_durable_ = save_fixed_day_tariff(snapshot);
+      this->day_tariff_ = this->day_tariff_durable_ ? snapshot : FixedDayTariff{date_key};
+      if (!this->day_tariff_durable_)
+        ESP_LOGW(TAG, "Could not pin a fixed tariff for %u", static_cast<unsigned>(date_key));
+    }
   }
-
+  this->suppress_changed_boiler_mode_(date_key, sample.boiler_mode);
+  this->last_tariff_sample_ = sample.time;
+  this->last_tariff_hour_ = hour;
   this->active_date_key_ = date_key;
   this->current_values_ = values;
   this->has_current_day_ = true;
@@ -1687,6 +1887,7 @@ std::string OpenQuattEnergyHistory::import_history_records(const std::string& re
     if (this->archive_clear_generation_ != clear_generation) {
       return CLEARED;
     }
+    if (!this->archive_source_index_valid_) this->scan_archive_();
   }
 
   uint32_t written = 0;
@@ -1792,13 +1993,13 @@ std::string OpenQuattEnergyHistory::import_history_records(const std::string& re
         ++invalid;
         continue;
       }
+      const uint8_t expected_mode = (day.rate_code & BOILER_ELECTRIC_FLAG) == 0U ? 1U : 2U;
+      EnergyHistoryRecord record{};
       if (estimate_boiler) {
-        const uint8_t expected_mode = (day.rate_code & BOILER_ELECTRIC_FLAG) == 0U ? 1U : 2U;
         if (this->boiler_cost_mode_.load(std::memory_order_relaxed) != expected_mode) {
           ++boiler_conflicts;
           continue;
         }
-        EnergyHistoryRecord record{};
         if (sequence >= this->next_sequence_ || this->next_sequence_ - sequence > this->flash_slot_count_ ||
             !this->read_record_(sequence % this->flash_slot_count_, &record) || !this->record_valid_(record) ||
             record.sequence != sequence || record.date_key != day.date || (record.flags & FLAG_PARTIAL) != 0U) {
@@ -1810,6 +2011,15 @@ std::string OpenQuattEnergyHistory::import_history_records(const std::string& re
           ++skipped;
           continue;
         }
+      }
+      if (!this->archive_source_index_valid_) {
+        ++boiler_failed;
+        continue;
+      }
+      const auto archived_mode = this->dated_boiler_source_locked_(day.date);
+      if (archived_mode != 0 && archived_mode != expected_mode) {
+        ++boiler_source_conflicts;
+        continue;
       }
       switch (this->append_boiler_day_locked_(day)) {
         case BoilerCostWrite::WRITTEN:
@@ -1842,7 +2052,8 @@ std::string OpenQuattEnergyHistory::import_history_records(const std::string& re
     if (fields[0] == "day") {
       const bool compact_quatt_day = fields.size() == 5U;
       const bool compact_day = fields.size() == 6U;
-      if (!compact_quatt_day && !compact_day && fields.size() != 9U) {
+      const bool tagged_day = fields.size() == 11U;
+      if (!compact_quatt_day && !compact_day && !tagged_day && fields.size() != 9U) {
         ++invalid;
         continue;
       }
@@ -1850,7 +2061,11 @@ std::string OpenQuattEnergyHistory::import_history_records(const std::string& re
       uint32_t date_key = 0;
       uint32_t parsed_values[7]{};
       EnergyHistoryValues values{};
-      bool parsed = parse_import_uint32_(fields[1], &date_key) && date_key_valid_(date_key);
+      uint32_t boiler_source = 0, partial = 0;
+      bool parsed = parse_import_uint32_(fields[1], &date_key) && date_key_valid_(date_key) &&
+                    (!tagged_day ||
+                     (parse_import_uint32_(fields[9], &boiler_source) && boiler_source <= BOILER_SOURCE_UNCERTAIN &&
+                      parse_import_uint32_(fields[10], &partial) && partial <= 1U));
       if (parsed && compact_quatt_day) {
         parsed = parse_import_uint32_(fields[2], &parsed_values[0]) &&
                  parse_import_uint32_(fields[3], &parsed_values[3]) &&
@@ -1897,7 +2112,7 @@ std::string OpenQuattEnergyHistory::import_history_records(const std::string& re
         continue;
       }
 
-      if (this->write_record_(date_key, values, false, false, false)) {
+      if (this->write_record_(date_key, values, partial != 0U, false, false, UNKNOWN_RATE, boiler_source)) {
         ++written;
       } else {
         ++skipped;
@@ -2031,7 +2246,8 @@ std::string OpenQuattEnergyHistory::import_history_records(const std::string& re
 
 bool OpenQuattEnergyHistory::write_export_record_(ChunkedTextWriter* writer, uint32_t date_key, int16_t hour,
                                                   const EnergyHistoryValues& values, bool* first,
-                                                  int32_t electricity_rate) const {
+                                                  int32_t electricity_rate, uint16_t boiler_source,
+                                                  bool partial) const {
   if (writer == nullptr || first == nullptr || !date_key_valid_(date_key) || !record_has_values_(values)) {
     return false;
   }
@@ -2050,12 +2266,16 @@ bool OpenQuattEnergyHistory::write_export_record_(ChunkedTextWriter* writer, uin
   if (electricity_rate != UNKNOWN_RATE &&
       !writer->printf(",\"electricity_rate_milli_per_kwh\":%d", static_cast<int>(electricity_rate)))
     return false;
+  if (boiler_source != 0 && !writer->printf(",\"boiler_source_code\":%u", static_cast<unsigned>(boiler_source)))
+    return false;
+  if (partial && !writer->printf(",\"partial\":true")) return false;
   return write_export_wh_field_(writer, "energy_hp_electric", values.electrical_input_wh) &&
          write_export_wh_field_(writer, "energy_hp_heat", values.heatpump_heat_output_wh) &&
          write_export_wh_field_(writer, "energy_hp_cooling", values.heatpump_cooling_output_wh) &&
          write_export_wh_field_(writer, "energy_boiler_heat", values.boiler_heat_output_wh) &&
          write_export_wh_field_(writer, "heating_input_wh", values.heating_input_wh) &&
-         write_export_wh_field_(writer, "cooling_input_wh", values.cooling_input_wh) && writer->printf("}");
+         write_export_wh_field_(writer, "cooling_input_wh", values.cooling_input_wh) &&
+         write_export_wh_field_(writer, "system_heat_output_wh", values.system_heat_output_wh) && writer->printf("}");
 }
 
 void OpenQuattEnergyHistory::clear_export_hour_marks_() {
@@ -2154,7 +2374,8 @@ void OpenQuattEnergyHistory::write_history_export(httpd_req_t* req) {
   if (include_days) {
     if (this->has_current_day_ && record_has_values_(this->current_values_) &&
         date_key_in_range_(this->active_date_key_, from_date_key, to_date_key)) {
-      if (!this->write_export_record_(&writer, this->active_date_key_, -1, this->current_values_, &first_day)) {
+      if (!this->write_export_record_(&writer, this->active_date_key_, -1, this->current_values_, &first_day,
+                                      UNKNOWN_RATE, 0, true)) {
         ESP_LOGW(TAG, "Failed to write current energy export day record");
         return;
       }
@@ -2178,7 +2399,8 @@ void OpenQuattEnergyHistory::write_history_export(httpd_req_t* req) {
         date_bitmap_set_(this->state_()->export_date_bitmap, record.date_key);
         DailyCosts rates{UNKNOWN_RATE, UNKNOWN_RATE, 0};
         if ((record.flags & FLAG_PARTIAL) == 0) this->read_day_costs_(slot_index, record, &rates);
-        if (!this->write_export_record_(&writer, record.date_key, -1, record.values, &first_day, rates.electricity)) {
+        if (!this->write_export_record_(&writer, record.date_key, -1, record.values, &first_day, rates.electricity,
+                                        archived_boiler_source_(record.flags), (record.flags & FLAG_PARTIAL) != 0U)) {
           ESP_LOGW(TAG, "Failed to write energy history export day record");
           return;
         }

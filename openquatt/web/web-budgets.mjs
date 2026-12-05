@@ -144,7 +144,8 @@ export const WEB_BUNDLE_BUDGETS = [
     // Historical price preview, restore, source coverage and signed stacks:
     // +29,452 B raw / +10,381 B gzip versus #1051 at 23bfdf2d (Node 24.14.1).
     raw: 1_654_000,
-    gzipBaselineCeiling: 477_500,
+    // Preserve daily boiler source and partial status in history backups: +353 B gzip.
+    gzipBaselineCeiling: 477_750,
   },
   // Includes passive-learning cards and the curve editor: ~207.9 kB raw.
   // Dark-theme contrast fixes (accent tokens, heating advice, tooltips, badges and inputs) add ~4.5 kB raw / ~0.8 kB gzip.

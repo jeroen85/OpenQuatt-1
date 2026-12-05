@@ -506,6 +506,23 @@ import { t } from "../i18n/index.js";
 
     const electricalInputWh = parseEnergyHistoryImportWh(record, ENERGY_HISTORY_IMPORT_VALUE_KEYS.electricalInput);
     const heatpumpHeatOutputWh = parseEnergyHistoryImportWh(record, ENERGY_HISTORY_IMPORT_VALUE_KEYS.heatpumpHeatOutput);
+    const boilerSource = record.boiler_source_code ?? 0;
+    if (!Number.isInteger(boilerSource) || boilerSource < 0 || boilerSource > 3) return null;
+    const partial = record.partial === true;
+    if (boilerSource || partial) {
+      const exactWh = key => parseEnergyHistoryImportWh(record, ENERGY_HISTORY_IMPORT_VALUE_KEYS[key], 4294967295);
+      const measured = {
+        electricalInputWh: exactWh("electricalInput"),
+        heatingInputWh: exactWh("heatingInput"),
+        coolingInputWh: exactWh("coolingInput"),
+        heatpumpHeatOutputWh: exactWh("heatpumpHeatOutput"),
+        heatpumpCoolingOutputWh: exactWh("heatpumpCoolingOutput"),
+        boilerHeatOutputWh: exactWh("boilerHeatOutput"),
+        systemHeatOutputWh: exactWh("systemHeatOutput"),
+      };
+      return Object.values(measured).every(value => value === 4294967295) ? null :
+        { dateKey, ...measured, boilerSource, partial, hasFullImportFields: true };
+    }
     if (electricalInputWh === null || heatpumpHeatOutputWh === null) {
       return null;
     }
@@ -810,6 +827,7 @@ import { t } from "../i18n/index.js";
         record.heatpumpCoolingOutputWh,
         record.boilerHeatOutputWh,
         record.systemHeatOutputWh,
+        ...(record.boilerSource || record.partial ? [record.boilerSource ?? 0, Number(Boolean(record.partial))] : []),
       ].join("|");
     }
     return [

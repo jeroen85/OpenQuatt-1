@@ -182,3 +182,16 @@ test("an electricity estimate too large for the archive is excluded from the pre
   const old = "4|20261125|0|4000000000|4000000000|0|2000|0|0|2000";
   assert.deepEqual(selectTariffBackfillTargets(old, range), []);
 });
+
+test("results keep measured zero and gas applicability when the day has saved source flags", () => {
+  const record = parseEnergyHistoryLine("1|20261125|4|0|0|0|200|0|8790|8990|-2147483648|-2147483648|0");
+  assert.equal(record.electricityCostMilli, 0);
+  assert.equal(record.boilerSource, 2);
+  const archive = { active: 1, gasWh: 8790, electricWh: 1000 };
+  assert.equal(getGasCostHistory([], archive, [record]), null);
+  const gas = getGasCostHistory([], { ...archive, active: 2 }, [{ ...record, boilerSource: 1 }]);
+  assert.deepEqual(gas.missing, [20261125]);
+  const mixed = getGasCostHistory([], archive, [record, { ...record, dateKey: 20261126, boilerSource: 1 }]);
+  assert.deepEqual(addGasCostBuckets([{ dateKey: 20261125 }, { dateKey: 20261126 }], mixed)
+    .map(bucket => bucket.gasApplicable), [false, true]);
+});

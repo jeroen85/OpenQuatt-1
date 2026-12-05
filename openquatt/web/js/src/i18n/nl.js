@@ -1387,6 +1387,7 @@ export default {
     coverage: "Dagen met opgeslagen ketelwarmte: {count}.",
     restoreCount: "{count} dagen met geschatte ketelkosten",
     restoreFailed: "{count} ketelschattingen niet opgeslagen (conflict, opslag vol of niet beschikbaar)",
+    uncertainSourceDay: "Overgeslagen. De energiedrager van de ketel is voor deze dag onzeker.",
     sourceConflictDay: "Overgeslagen. Er is al een ander keteltype opgeslagen voor deze dag.",
     sourceConflictCount: "Dagen overgeslagen wegens een al opgeslagen ander keteltype: {count}.",
     restoreSourceConflict: "Dagen met zowel gas als e-cv in het bestand worden overgeslagen: {count}.",

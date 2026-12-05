@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -11,6 +12,45 @@ constexpr int32_t UNKNOWN_COST = INT32_MIN;
 constexpr uint32_t UNKNOWN_COST_WH = UINT32_MAX;
 constexpr uint16_t COST_SERIES_VERSION = 1;
 constexpr size_t COST_QUARTERS = 100;
+
+struct FixedTariffRates {
+  int16_t electricity{UNKNOWN_RATE};
+  int16_t gas{UNKNOWN_RATE};
+};
+
+inline int16_t configured_fixed_rate(float euro_per_unit, float limit) {
+  // The existing current-tariff settings use zero for an unknown price.
+  if (!std::isfinite(euro_per_unit) || euro_per_unit <= 0.0f || euro_per_unit > limit) return UNKNOWN_RATE;
+  const auto milli = static_cast<int16_t>(std::lround(euro_per_unit * 1000.0f));
+  return milli > 0 ? milli : UNKNOWN_RATE;
+}
+
+struct FixedDayTariff {
+  uint32_t date{0};
+  FixedTariffRates rates{};
+  uint8_t boiler_mode{0};
+  uint8_t version{1};
+  uint16_t reserved{0};
+};
+static_assert(sizeof(FixedDayTariff) == 12);
+
+struct TariffSampleTime {
+  uint32_t epoch{0};
+  uint32_t uptime_ms{0};
+};
+
+inline bool tariff_clock_agrees(TariffSampleTime before, TariffSampleTime after) {
+  if (!before.epoch || after.epoch < before.epoch) return false;
+  const uint32_t elapsed_ms = after.uptime_ms - before.uptime_ms;
+  const int64_t wall_ms = int64_t{after.epoch - before.epoch} * 1000;
+  constexpr int64_t CLOCK_TOLERANCE_MS = 2500;  // Subsecond sampling and SNTP adjustment.
+  return std::abs(wall_ms - elapsed_ms) <= CLOCK_TOLERANCE_MS;
+}
+
+inline bool continuous_tariff_time(TariffSampleTime before, TariffSampleTime after) {
+  constexpr uint32_t MAX_BOUNDARY_GAP_MS = 5 * 60 * 1000;
+  return after.uptime_ms - before.uptime_ms <= MAX_BOUNDARY_GAP_MS && tariff_clock_agrees(before, after);
+}
 
 struct CostValue {
   int32_t milli{UNKNOWN_COST};

@@ -27,13 +27,24 @@ struct BoilerCostDay {
   }
 };
 
+inline uint32_t energy_history_month_days(uint32_t year, uint32_t month) {
+  constexpr uint8_t month_days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  return month >= 1U && month <= 12U ? month_days[month - 1U] + (month == 2U && year % 4U == 0U) : 0U;
+}
+
 inline bool energy_history_date_valid(uint32_t date) {
   const uint32_t year = date / 10000U;
   const uint32_t month = date / 100U % 100U;
   const uint32_t day = date % 100U;
-  constexpr uint8_t month_days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-  return year >= 2020U && year <= 2099U && month >= 1U && month <= 12U && day >= 1U &&
-         day <= month_days[month - 1U] + static_cast<uint32_t>(month == 2U && year % 4U == 0U);
+  return year >= 2020U && year <= 2099U && day >= 1U && day <= energy_history_month_days(year, month);
+}
+
+inline bool energy_history_is_next_day(uint32_t before, uint32_t after) {
+  if (!energy_history_date_valid(before) || !energy_history_date_valid(after)) return false;
+  const uint32_t month = before / 100U % 100U;
+  if (before % 100U < energy_history_month_days(before / 10000U, month)) return before + 1U == after;
+  if (month < 12U) return (before / 100U + 1U) * 100U + 1U == after;
+  return (before / 10000U + 1U) * 10000U + 101U == after;
 }
 
 inline bool boiler_cost_rate_valid(uint32_t rate_code) {

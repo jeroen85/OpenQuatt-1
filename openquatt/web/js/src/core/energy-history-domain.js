@@ -305,7 +305,7 @@ export function parseEnergyHistoryLine(line) {
   const parsed = parseEnergyHistoryDateKey(dateKey);
   if (!Number.isFinite(sequence) || !parsed) return null;
   const costs = getEnergyHistoryCostValuesFromParts(parts, 10);
-  if (flags === 0 && parts[3] === "0" && costs.electricityCostMilli === null && !costs.electricityCostPartial) {
+  if ((flags & 1) === 0 && parts[3] === "0" && costs.electricityCostMilli === null && !costs.electricityCostPartial) {
     costs.electricityCostMilli = 0;
   }
   return {
@@ -315,6 +315,7 @@ export function parseEnergyHistoryLine(line) {
     month: parsed.month,
     day: parsed.day,
     partial: Boolean(flags & 1),
+    boilerSource: (flags >>> 1) & 3,
     source: "flash",
     ...getEnergyHistoryRecordValuesFromParts(parts, 3),
     ...costs,

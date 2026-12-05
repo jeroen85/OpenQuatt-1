@@ -16,11 +16,13 @@ class EnergyHistoryContentionRuntimeTest(unittest.TestCase):
         source = COMPONENT.with_suffix(".cpp").read_text()
         lock = source[source.index("constexpr uint32_t SHUTDOWN_LOCK_TIMEOUT_MS"):source.index("static std::string base64_encode_bytes_")]
         records = header[header.index("  struct __attribute__((packed)) EnergyHistoryValues"):
-                         header.index("  struct ExternalState {")]
+                         header.index("  ExternalState* state_()")]
         methods = (
             "loop", "on_shutdown", "force_flush", "refresh_hourly_retention", "service_pending_history_",
             "process_pending_history_locked_", "flush_current_day_locked_", "setup_daily_counters_",
-            "observe_daily_date_", "capture_day_totals", "apply_sample_locked_",
+            "observe_daily_date_", "capture_day_totals", "apply_sample_locked_", "set_boiler_cost_mode",
+            "restore_day_tariff_", "suppress_unsure_day_tariff_", "suppress_changed_boiler_mode_", "day_archive_state_locked_", "remember_closed_day_",
+            "dated_boiler_source_locked_", "finalize_day_locked_",
             "clear_history", "clear_hour_records_", "pack_values_", "record_has_values_", "encode_kwh_", "delta_values_",
             "add_wh_", "delta_wh_", "capture_hour_delta_", "restore_current_day_hours_",
             "import_history_records", "parse_import_csrf_token", "clear_history_locked_", "write_record_", "read_record_", "record_valid_",

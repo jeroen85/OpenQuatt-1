@@ -1387,6 +1387,7 @@ export default {
     coverage: "Days with stored boiler heat: {count}.",
     restoreCount: "{count} days with estimated boiler costs",
     restoreFailed: "{count} boiler estimates could not be saved (conflict, full or unavailable storage)",
+    uncertainSourceDay: "Skipped. The boiler energy source for this day is uncertain.",
     sourceConflictDay: "Skipped. This day already has an estimate for a different boiler type.",
     sourceConflictCount: "Days skipped because a different boiler type is already stored: {count}.",
     restoreSourceConflict: "Days with both gas and electric boiler estimates in this file will be skipped: {count}.",

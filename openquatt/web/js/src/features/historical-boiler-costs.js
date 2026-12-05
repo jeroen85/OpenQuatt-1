@@ -37,7 +37,9 @@ export function planHistoricalBoilerCosts(raw, period, mode) {
     const heatWh = day?.boilerHeatOutputWh;
     const previous = existing.get(dateKey);
     const reason = previous ? previous.electric === electric ? "already" : "sourceConflictDay" :
-      !day || day.partial || !Number.isInteger(heatWh) || heatWh <= 0 || heatWh > MAX_BOILER_HEAT_WH ? "missing" : "";
+      !day || day.partial || !Number.isInteger(heatWh) || heatWh <= 0 || heatWh > MAX_BOILER_HEAT_WH ? "missing" :
+      day.boilerSource === 3 ? "uncertainSourceDay" :
+      day.boilerSource && day.boilerSource !== mode ? "sourceConflictDay" : "";
     const details = reason ? {} : estimateBoilerCost({ heatWh, rate: period.rate, electric }, archive);
     days.push({ dateKey, sequence: day?.sequence, reason, ...details });
   }

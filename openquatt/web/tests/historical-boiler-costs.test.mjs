@@ -206,3 +206,24 @@ test("boiler-only restored days remain selectable when the electricity archive h
     state.energyHistoryRaw = old;
   }
 });
+
+test("recorded boiler type blocks repricing as gas and survives a backup import", async () => {
+  const { formatEnergyHistoryImportRecordLine } = await import("../js/src/features/storage-history.js");
+  const raw = [
+    "@csrf|test",
+    "@boiler_archive|1|2048|0|0|0|8790|1000|1",
+    "1|20261125|4|500|500|0|200|0|8790|8990",
+    "2|20261126|6|600|600|0|200|0|8790|8990",
+    "3|20261127|2|700|700|0|200|0|8790|8990",
+  ].join("\n");
+  const plan = planHistoricalBoilerCosts(raw, parseBoilerCostPeriod(draft, today), 1);
+  assert.equal(plan.days[0].reason, "sourceConflictDay");
+  assert.equal(plan.days[1].reason, "uncertainSourceDay");
+  assert.deepEqual(plan.targets.map(day => day.dateKey), [20261127]);
+
+  const payload = { daily: [{ date: "2026-11-25", energy_boiler_heat: 8790, system_heat_output_wh: 8990, boiler_source_code: 2, partial: true }] };
+  const imported = parseEnergyHistoryImportPayload("tagged.json", JSON.stringify(payload));
+  assert.equal(imported.records[0].electricalInputWh, 4294967295);
+  assert.equal(imported.records[0].boilerSource, 2);
+  assert.match(formatEnergyHistoryImportRecordLine(imported.records[0]), /\|8790\|8990\|2\|1$/);
+});

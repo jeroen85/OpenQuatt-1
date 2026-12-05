@@ -74,6 +74,18 @@ historische prijzen toepassen. OpenQuatt vermenigvuldigt de geregistreerde
 stroom per dag met de opgeslagen oude prijs. Een wijziging van het huidige
 tarief heeft geen invloed op deze bedragen.
 
+OpenQuatt bewaart het vaste stroomtarief en de ketelinstellingen zodra de
+controller een betrouwbare lokale dagwissel ziet. Na de volgende dagwissel
+krijgt de afgesloten dag daarmee automatisch kosten. Eén tarief geldt voor
+de hele dag. Een wijziging gaat bij de volgende vastgelegde dag in, ook bij
+zomer- of wintertijd. Een gewisselde of onzekere ketelbron krijgt die dag
+geen ketelschatting.
+
+Een schone herstart kan de vastgelegde instelling hervatten. Bij een
+onverwachte uitval, een onbetrouwbare klok of ontbrekend tarief kan het
+bedrag uitblijven. Gebruik het historische formulier voor oudere, volledige
+dagen die nog een bruikbare meting en passende bron hebben.
+
 Voor gas rekent OpenQuatt met 8,79 kWh nuttige warmte per m³, op basis van
 9,77 kWh per m³ en circa 90% ketelrendement. De kaart toont geschatte m³ en
 kosten uit opgeslagen ketelwarmte. Zonder bruikbare ketelwarmte volgt geen
