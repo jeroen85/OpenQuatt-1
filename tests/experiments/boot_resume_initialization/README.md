@@ -47,3 +47,21 @@ Tijdens uitwerking is de pure policy-test lokaal met bovenstaande compilerflags 
 Eerst één geïntegreerde hostproef met de daadwerkelijke supervisory-tick, strategie, dispatch, Thermal Request en actuator. Injecteer actuele fysieke receipts en laat het normale systeem zelf de mode, topologie en aanvraag kiezen. Controleer asymmetrische Duo, beide actief, peer offline, echte finale F0, frequentieveto, veranderende inputs en stale positieve retries. Verbind vervolgens de bestaande Modbus-bevestiging, NVS en pomp. Verwijder de oude architectuur in dezelfde gevalideerde vervanging, niet als tweede parallelle productie-implementatie.
 
 Vóór firmwaregebruik: echte bronbuilds, behoud regressies, virtuele HIL, fysieke POWERON/BROWNOUT en tweede reset op dezelfde firmware, onafhankelijke cold review. Meet de totale resterende overnamecode en afhankelijkheden ten opzichte van upstream dev, niet alleen de diff.
+
+## Tweede iteratie: initialiseren vóór vraagberekening
+
+De episode initialiseert nu bij voldoende actueel fysiek bewijs en bestaande technische vrijgave, ook als warmtevraag nog niet berekend of OT tijdelijk afwezig is. Dit is geen vrijgave voor een positieve write. Tijdens wachten worden oude aanvragen verworpen. De eerste reguliere aanvraag moet na de seed en uit de actuele bron/dispatch komen; een oud generatie-ID of twee verschillende doelen onder hetzelfde ID mag niet tot vrijgave leiden. De OT-uitzondering wordt alleen bij het eerste tijdige veiligheidsbewijs toegekend; geen verlenging door later verlies van OT. Deze conservatieve keuze vergt nog toetsing aan de echte OT-broninitialisatie.
+
+De herziene pure policy en bijbehorende test zijn lokaal met clang++ en UBSan uitgevoerd; de Git-blobhashes komen overeen met de lokaal geteste bestanden. Dat is geen firmwarevalidatie.
+
+## Verticale verwijderproef: Power House
+
+`chain_probe.py` bouwt eerst de ongewijzigde Power House-chain uit de checkout. Vervolgens extraheert hij via de bestaande testinfrastructuur de echte Thermal Request-, actuator- en Incident Manager-methoden. In tijdelijke kopieën wordt de oude kandidaatvoorspelling/fixed-level in de bestaande testfixture vervangen door gewone kandidaatselectie; de boot-hold uit de geëxtraheerde actuator wordt verwijderd. De productieboom verandert niet. De oorspronkelijke seed van toegepaste regelvariabelen wordt hergebruikt vóór dispatch. `chain_probe.cpp` verbindt deze onderdelen met de nieuwe episode en de bestaande gesimuleerde Modbus-bus.
+
+```sh
+CXX=clang++ OPENQUATT_TEST_SANITIZERS=address,undefined python3 tests/experiments/boot_resume_initialization/chain_probe.py
+```
+
+De proef specificeert HP1, HP2 en beide draaiend, afzonderlijke bevestiging, reguliere F0 voor beide spiegelgevallen en een hard low-flow-veto tussen enqueue en dispatch. De echte commando-guard blijft actief. De fixture kiest de CM2, levert de technische vrijgave, een vaste performancetabel, broninputs en de readback-token. Een nul-watt dispatcherinput is geen bewijs van een nulvraag van de echte thermostaat. De proef test geen daadwerkelijke Supervisory State-tick, volledige Power House-runtime, Heating Curve, echte Modbus-transactieprovenance, NVS of hydrauliek.
+
+De script-syntax en de bronankers zijn gecontroleerd. De volledige C++-keten moet nog worden gebouwd en uitgevoerd in een echte checkout; de lokale sandbox kan GitHub niet resolven. Behandel deze proef tot die tijd als niet gekwalificeerd. Het alternatief mag niet worden gebruikt als firmware.
