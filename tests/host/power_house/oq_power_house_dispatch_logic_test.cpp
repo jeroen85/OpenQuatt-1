@@ -176,9 +176,8 @@ void test_feedback_hold_prefers_upshift_before_starting_peer() {
     check(2, 1);
     limits = tuning();
     running.levels[4].electrical_w = 450.0f;
-    running.feedback_hold_level = 2;
-    check(2, 1);
-    running.feedback_hold_level = 0;
+    // Ordinary feedback allows an upshift; no boot-only override remains.
+    check(4, 0);
     running.candidate.available_for_start = false;
     check(2, 1);
     running.candidate.available_for_start = true;
