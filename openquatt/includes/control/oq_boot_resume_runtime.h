@@ -19,6 +19,7 @@ struct Sources {
   bool permission_valid{false}, permission_on{false}, flow_fresh{false};
   float flow_lph{NAN};
   bool supply_ready{false}, supply_unsafe{false}, stop_requested{false};
+  bool inputs_ready{true}, waiting_ot{false};
 };
 // Installed at boot, called synchronously on the main loop at every write.
 // Keep source resolution out of the Modbus guard's dependency graph.
@@ -32,6 +33,7 @@ inline Sources (*read_sources)(uint64_t now) = nullptr;
 struct Safety {
   bool abort;
   bool ready;
+  bool waiting_ot{false}, inputs_ready{true};
 };
 
 inline Safety capture(bool hp1) {
@@ -46,6 +48,10 @@ inline Safety capture(bool hp1) {
   const auto sources = read_sources == nullptr ? Sources{} : read_sources(now);
   const bool permission_valid = sources.permission_valid;
   const bool permission_on = sources.permission_on;
+  const unsigned hp = hp1 ? 1U : 2U;
+  const bool live = id(oq_incident_manager).boot_resume_live(hp) &&
+                    id(oq_incident_manager).boot_resume_pending(hp, millis());
+  const bool waiting_ot = live && sources.waiting_ot;
   const bool flow_fresh = sources.flow_fresh;
   const bool flow_ok = flow_fresh && std::isfinite(minimum_flow_lph) && sources.flow_lph >= minimum_flow_lph;
   const bool identity = hp1 ? id(hp1_odu_generation_detection_complete) &&
@@ -81,13 +87,17 @@ inline Safety capture(bool hp1) {
       (raw.defrost.fresh(now, fresh_ms) && raw.defrost.value != 0.0f) ||
       (raw.status_2119.fresh(now, fresh_ms) && (static_cast<uint16_t>(raw.status_2119.value) & 0x0008U) != 0U) ||
       (identity && measurements && level > 0 && !level_allowed);
-  return {explicit_abort, controls && permission_valid && permission_on && identity && measurements && normal_heating &&
-                              flow_ok && level_allowed && sources.supply_ready};
+  return {explicit_abort, controls && ((permission_valid && permission_on) || (!permission_valid && waiting_ot)) &&
+                              identity && measurements && normal_heating && flow_ok && level_allowed && sources.supply_ready &&
+                              (!live || sources.inputs_ready || waiting_ot),
+          waiting_ot, sources.inputs_ready && permission_valid && permission_on};
 }
 
 inline bool regular_request(uint32_t now) {
   const int cm = id(oq_control_mode_code);
-  return oq_request::heating_cm_allows_hp(cm) &&
+  const auto inputs = read_sources == nullptr ? Sources{} : read_sources(oq_sources::monotonic_ms());
+  return inputs.inputs_ready && inputs.permission_valid && inputs.permission_on &&
+         oq_request::heating_cm_allows_hp(cm) &&
          oq_request::heating_publication.request_current(id(oq_strategy_active_code), cm, now);
 }
 
@@ -109,7 +119,8 @@ inline int update(bool hp1, bool allow_resume = false, bool inputs_ready = false
   if (!id(oq_incident_manager).boot_resume_pending(hp, millis())) return 0;
   const auto safety = capture(hp1);
   return id(oq_incident_manager)
-      .update_boot_resume(hp, safety.abort, safety.ready, inputs_ready, allow_resume, millis());
+      .update_boot_resume(hp, safety.abort, safety.ready, inputs_ready && safety.inputs_ready, allow_resume, millis(),
+                          safety.waiting_ot);
 }
 #undef OQ_RESUME_SECONDARY_ID
 }  // namespace oq_boot_resume_runtime

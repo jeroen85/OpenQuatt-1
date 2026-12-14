@@ -94,11 +94,10 @@ class Runtime {
                               (id(oq_strategy_active_code) == 2 || id(oq_strategy_active_code) == 3) &&
                               id(oq_strategy_output_source_code) == id(oq_strategy_active_code) &&
                               static_cast<uint32_t>(config.now_ms - id(oq_strategy_output_updated_ms)) <= 30000U;
-    // A confirmed ordinary no-heat result outside a heating CM is not a
+    // A confirmed ordinary no-heat result is not a
     // reason to retain a previously running compressor until the deadline.
     if (inputs_ready && !id(oq_strategy_heat_request_active) &&
-        oq_request::heating_publication.current(id(oq_strategy_active_code), id(oq_control_mode_code), config.now_ms) &&
-        !oq_request::heating_cm_allows_hp(id(oq_control_mode_code))) {
+        oq_request::heating_publication.current(id(oq_strategy_active_code), id(oq_control_mode_code), config.now_ms)) {
       id(oq_incident_manager).boot_resume_target(1U, config.now_ms, 0);
 #if OQ_TOPOLOGY_DUO
       id(oq_incident_manager).boot_resume_target(2U, config.now_ms, 0);

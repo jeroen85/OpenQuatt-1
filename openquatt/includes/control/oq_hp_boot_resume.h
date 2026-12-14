@@ -7,6 +7,7 @@ namespace oq_boot_resume {
 // Absolute boot deadlines, separate from the ODU communication watchdog.
 constexpr uint32_t SAFETY_ACQUISITION_MS = 45000U;
 constexpr uint32_t INPUT_ACQUISITION_MS = 120000U;
+constexpr uint32_t LIVE_RECOVERY_LIMIT_MS = 300000U;
 constexpr uint32_t TELEMETRY_FRESH_MS = 15000U;
 constexpr uint32_t COMMAND_FRESH_MS = 45000U;
 
@@ -30,10 +31,11 @@ struct Sample {
 // regular actuator target. No fixed modulation level or timer after adoption.
 class Policy {
  public:
-  void begin(bool eligible, uint32_t now) {
+  void begin(bool eligible, uint32_t now, bool live = false) {
     *this = {};
     phase_ = eligible ? Phase::OBSERVE : Phase::DISABLED;
     started_ms_ = now;
+    live_ = live;
   }
   void observe(uint16_t address, float value, uint32_t now) {
     Sample* sample = address == 3999   ? &requested_mode_
@@ -69,7 +71,13 @@ class Policy {
     target_ = reading_ = confirmed_ = 0;
   }
   bool pending(uint32_t now) const {
-    return active_() && static_cast<uint32_t>(now - started_ms_) < INPUT_ACQUISITION_MS;
+    return active_() && static_cast<uint32_t>(now - started_ms_) < (waited_for_ot_ ? LIVE_RECOVERY_LIMIT_MS : INPUT_ACQUISITION_MS);
+  }
+  bool live() const { return live_; }
+  bool live_handoff_complete() const { return live_ && phase_ == Phase::RELEASED; }
+  bool observed_standby(uint32_t now) const {
+    return actual_mode_.fresh(now, TELEMETRY_FRESH_MS) && actual_mode_.value == 0.0f &&
+           frequency_.fresh(now, TELEMETRY_FRESH_MS) && frequency_.value >= 0.0f && frequency_.value <= 0.5f;
   }
   bool initialized(uint32_t now) const { return pending(now) && phase_ == Phase::INITIALIZED; }
   void stop_settled() {
@@ -93,7 +101,7 @@ class Policy {
   }
   // inputs_ready refers to a current completed regular decision, not a
   // prerequisite for initialising the real physical state.
-  int update(uint32_t now, bool abort, bool safety_ready, bool inputs_ready, bool allow_resume) {
+  int update(uint32_t now, bool abort, bool safety_ready, bool inputs_ready, bool allow_resume, bool waiting_ot = false) {
     if (!pending(now)) {
       cancel();
       return 0;
@@ -106,6 +114,12 @@ class Policy {
     }
     safety_seen_ = safety_seen_ || safety_ready;
     if (!safety_ready) return 0;
+    if (live_ && waiting_ot) {
+      waited_for_ot_ = true;
+      // The old actuator target cannot survive loss of input data.
+      target_ = reading_ = confirmed_ = 0;
+      inputs_ready = false;
+    }
     if (phase_ == Phase::OBSERVE && allow_resume) {
       phase_ = Phase::INITIALIZED;
       return level();
@@ -150,7 +164,7 @@ class Policy {
  private:
   bool active_() const { return phase_ == Phase::OBSERVE || phase_ == Phase::INITIALIZED; }
   Phase phase_{Phase::DISABLED};
-  bool safety_seen_{false};
+  bool safety_seen_{false}, live_{false}, waited_for_ot_{false};
   uint8_t target_{0}, reading_{0}, confirmed_{0};
   uint32_t started_ms_{0};
   Sample requested_mode_, requested_level_, actual_mode_, frequency_;

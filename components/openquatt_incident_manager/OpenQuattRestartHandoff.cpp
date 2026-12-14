@@ -22,6 +22,9 @@ constexpr const char* TAG = "openquatt.restart";
 constexpr const char* NVS_NAMESPACE = "openquatt";
 constexpr const char* NVS_KEY = "oq_restart_v1";
 
+// A second interruption must not grant an unresolved live observation a new window.
+constexpr const char* LIVE_ATTEMPT_KEY = "oq_live_pending";
+bool live_attempt_marked{false};
 bool storage_ready{false};
 RTC_NOINIT_ATTR volatile uint32_t consume_incomplete;
 restart_handoff::ResumeState restored_resume{};
@@ -267,6 +270,47 @@ bool boot_resume_image_confirmed() {
   BootContext context{};
   return capture_boot_context(configured_minimum_off_ms, &context) &&
          restart_handoff::may_adopt_running_image(restored_resume, context);
+}
+
+bool live_boot_resume_eligible() {
+#if OQ_HARDWARE_HEATPUMP_CONTROLLER_Q
+  const auto reset = esp_reset_reason();
+  if (!storage_ready || (reset != ESP_RST_POWERON && reset != ESP_RST_BROWNOUT)) return false;
+  BootContext context{};
+  return capture_boot_context(configured_minimum_off_ms, &context) && context.running_partition_matches_boot &&
+         context.image_valid;
+#else
+  return false;
+#endif
+}
+
+bool begin_live_boot_resume() {
+  if (!live_boot_resume_eligible()) return false;
+  nvs_handle_t handle{};
+  if (!open_storage(&handle)) return false;
+  uint8_t mark = 0;
+  const auto read = nvs_get_u8(handle, LIVE_ATTEMPT_KEY, &mark);
+  const bool claimed = read == ESP_ERR_NVS_NOT_FOUND && nvs_set_u8(handle, LIVE_ATTEMPT_KEY, 1U) == ESP_OK &&
+                       nvs_commit(handle) == ESP_OK && nvs_get_u8(handle, LIVE_ATTEMPT_KEY, &mark) == ESP_OK &&
+                       mark == 1U;
+  live_attempt_marked = claimed || read == ESP_OK;
+  nvs_close(handle);
+  if (!claimed) ESP_LOGI(TAG, "Live boot initialization withheld: unresolved marker or storage failure");
+  return claimed;
+}
+
+bool live_boot_attempt_marked() { return live_attempt_marked; }
+
+void resolve_live_boot_attempt() {
+  if (!live_attempt_marked) return;
+  nvs_handle_t handle{};
+  if (!open_storage(&handle)) return;
+  const auto erased = nvs_erase_key(handle, LIVE_ATTEMPT_KEY);
+  if ((erased == ESP_OK || erased == ESP_ERR_NVS_NOT_FOUND) && nvs_commit(handle) == ESP_OK) {
+    uint8_t mark = 0;
+    if (nvs_get_u8(handle, LIVE_ATTEMPT_KEY, &mark) == ESP_ERR_NVS_NOT_FOUND) live_attempt_marked = false;
+  }
+  nvs_close(handle);
 }
 
 void set_ota_resume_guard_reader(OtaResumeGuardReader reader) { ota_guard_reader = reader; }

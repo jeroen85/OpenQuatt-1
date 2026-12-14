@@ -545,10 +545,12 @@ void OpenQuattIncidentManager::setup() {
   this->units_()[1].configured = OQ_TOPOLOGY_DUO != 0;
   const uint32_t now_ms = millis();
   this->rotate_action_csrf_token_();
+  const bool live_resume = begin_live_boot_resume();
   for (size_t slot = 0U; slot < this->units_().size(); ++slot) {
     UnitState& unit = this->units_()[slot];
     unit.last_link_round_ms = now_ms;
-    unit.boot_resume.begin(unit.configured && boot_resume_eligible(static_cast<uint8_t>(slot + 1U)), now_ms);
+    unit.boot_resume.begin(unit.configured && (live_resume || boot_resume_eligible(static_cast<uint8_t>(slot + 1U))),
+                           live_resume ? 0U : now_ms, live_resume);
     unit.restart_guard.configure(this->minimum_off_ms_, LINK_ROUND_TIMEOUT_MS);
     const uint32_t restored_credit_ms = restored_off_credit_ms(static_cast<uint8_t>(slot + 1U));
     unit.restart_guard.restore_credit(restored_credit_ms, true);
@@ -609,6 +611,14 @@ void OpenQuattIncidentManager::loop() {
     }
     this->publish_transitions_(unit, slot, now_ms);
   }
+  if (live_boot_attempt_marked()) {
+    const auto resolved = [now_ms](const UnitState& unit) {
+      return !unit.configured || unit.boot_resume.live_handoff_complete() ||
+             (unit.transport_online && unit.engine.outputs().stop_confirmed &&
+              unit.boot_resume.observed_standby(now_ms));
+    };
+    if (std::all_of(this->units_().begin(), this->units_().end(), resolved)) resolve_live_boot_attempt();
+  }
   this->publish_snapshot_(now_ms);
 }
 
@@ -659,6 +669,11 @@ bool OpenQuattIncidentManager::ota_resume_candidate(uint8_t hp_index, uint32_t n
          !out.must_stop && !out.fault_active && !out.protection_active && unit->boot_resume.readback_ready(now_ms);
 }
 
+bool OpenQuattIncidentManager::boot_resume_live(uint8_t hp_index) const {
+  const UnitState* unit = this->unit_(hp_index);
+  return unit != nullptr && unit->boot_resume.live();
+}
+
 bool OpenQuattIncidentManager::boot_resume_initialized(uint8_t hp_index, uint32_t now_ms) const {
   const UnitState* unit = this->unit_(hp_index);
   return unit != nullptr && unit->boot_resume.initialized(now_ms);
@@ -683,7 +698,7 @@ void OpenQuattIncidentManager::boot_resume_dispatched(uint8_t hp_index, uint16_t
 }
 
 int OpenQuattIncidentManager::update_boot_resume(uint8_t hp_index, bool abort, bool safety_ready, bool inputs_ready,
-                                                 bool allow_resume, uint32_t now_ms) {
+                                                 bool allow_resume, uint32_t now_ms, bool waiting_ot) {
   UnitState* unit = this->unit_(hp_index);
   if (unit == nullptr) return 0;
   const auto technical = unit->engine.outputs();
@@ -701,7 +716,9 @@ int OpenQuattIncidentManager::update_boot_resume(uint8_t hp_index, bool abort, b
   // recovery gate. A recovery after link loss remains a must-stop above.
   const int level =
       unit->boot_resume.update(now_ms, abort, safety_ready, inputs_ready,
-                               allow_resume && technical.available_for_start && boot_resume_image_confirmed());
+                               allow_resume && technical.available_for_start &&
+                                    (unit->boot_resume.live() ? live_boot_resume_eligible() : boot_resume_image_confirmed()),
+                                waiting_ot);
   if (level > 0) {
     unit->startup_released = true;
     unit->expected_mode = unit->active_command_mode = 2U;
