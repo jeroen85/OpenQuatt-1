@@ -35,7 +35,7 @@ static void bootstrap_safety_precedes_existing_link_release() {
     if (now < 70000) {
       assert(!out.available_for_start && adopted == 0 && boot.pending(now));
     } else {
-      assert(out.available_for_start && adopted == 7 && !boot.pending(now));
+      assert(out.available_for_start && adopted == 7 && boot.initialized(now));
     }
   }
   // A real communication loss retains the existing must-stop during recovery.
@@ -72,16 +72,29 @@ int main() {
   assert(boot.update(20000, false, true, true, false) == 0);
   assert(boot.pending(20000));
   assert(boot.update(20000, false, true, true, true) == 7);
-  assert(!boot.pending(20000));
-  assert(boot.protection_hold(199999));
-  assert(!boot.protection_hold(200000));
-  assert(boot.update(20001, false, true, true, true) == 0);  // Once only.
+  assert(boot.initialized(20000));
+  assert(!boot.allows_target(20000, 1999, 7));
+  boot.set_target(20000, 8);
+  assert(boot.allows_target(20000, 1999, 8));
+  assert(!boot.allows_target(20000, 1999, 7));
+  observe_running(boot, 20001, 8);
+  assert(boot.update(20001, false, true, true, true) == 0 && boot.pending(20001));
+  boot.dispatched(3999, 1, false);
+  boot.observe(3999, 2, 20002);
+  boot.dispatched(1999, 1, false);
+  boot.observe(1999, 8, 20002);
+  boot.dispatched(1999, 1, true);  // A later write revokes the proof.
+  assert(boot.update(20002, false, true, true, true) == 0 && boot.pending(20002));
+  boot.dispatched(1999, 1, false);
+  boot.observe(1999, 8, 20003);
+  assert(boot.update(20003, false, true, false, true) == 0 && boot.pending(20003));
+  assert(boot.update(20004, false, true, true, true) == 0 && !boot.pending(20004));
 
   // Comfort can wait while safety is continuously valid. Deadline is fixed.
   Policy waiting;
   waiting.begin(true, 0);
   observe_running(waiting, 20000);
-  assert(waiting.update(20000, false, true, false, true) == 0);
+  assert(waiting.update(20000, false, true, false, true) == 7);
   observe_running(waiting, 119999);
   assert(waiting.update(119999, false, true, false, true) == 0);
   assert(waiting.pending(119999));
@@ -111,7 +124,7 @@ int main() {
   Policy stale;
   stale.begin(true, 0);
   observe_running(stale, 10000);
-  assert(stale.update(10000, false, true, false, true) == 0);
+  assert(stale.update(10000, false, true, false, true) == 7);
   assert(!stale.readback_ready(25001));
   assert(stale.update(25001, false, false, true, true) == 0);
   assert(stale.stop_required(25001));
@@ -150,6 +163,7 @@ int main() {
   observe_running(wrap, start);
   assert(wrap.readback_ready(start + 15000U));
   assert(!wrap.readback_ready(start + 15001U));
+  assert(wrap.update(start, false, true, false, false) == 0);
   observe_running(wrap, start + 119999U);
   assert(wrap.update(start + 119999U, false, true, true, true) == 7);
 

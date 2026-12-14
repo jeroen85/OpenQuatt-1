@@ -57,10 +57,20 @@ struct FakeIncidentManager {
   std::array<bool, 2> inhibited{};
   std::array<oq_boot_resume::Policy, 2> boot{};
   bool boot_resume_pending(unsigned hp, uint32_t now) const { return boot[hp - 1].pending(now); }
-  bool boot_protection_hold(unsigned hp, uint32_t now) const { return boot[hp - 1].protection_hold(now); }
+  bool boot_resume_initialized(unsigned hp, uint32_t now) const { return boot[hp - 1].initialized(now); }
+  void boot_resume_target(unsigned hp, uint32_t now, int level) { boot[hp - 1].set_target(now, level); }
+  bool boot_resume_allows_target(unsigned hp, uint32_t now, uint16_t address, int value) const {
+    return boot[hp - 1].allows_target(now, address, value);
+  }
+  void boot_resume_dispatched(unsigned hp, uint16_t start, uint16_t count, bool write) {
+    boot[hp - 1].dispatched(start, count, write);
+  }
   int boot_resume_level(unsigned hp) const { return boot[hp - 1].level(); }
   int update_boot_resume(unsigned hp, bool abort, bool safety, bool inputs, bool adopt, uint32_t now) {
-    return boot[hp - 1].update(now, abort || get_outputs(hp).must_stop, safety, inputs, adopt);
+    const auto seed = boot[hp - 1].update(now, abort || get_outputs(hp).must_stop, safety, inputs, adopt);
+    if (seed) inhibited[hp - 1] = false;
+    if (boot[hp - 1].stop_required(now)) inhibited[hp - 1] = true;
+    return seed;
   }
   oq_incidents::DerivedOutputs get_outputs(unsigned hp) const {
     const unsigned slot = hp - 1;
@@ -68,6 +78,9 @@ struct FakeIncidentManager {
     const auto& guard = restart_guards[slot];
     if (output.run_state == oq_incidents::RunState::STOPPED && guard.configured())
       output.available_for_start = output.available_for_start && guard.can_start(millis());
+    if (boot[slot].stop_required(millis())) output.must_stop = true;
+    if (output.run_state == oq_incidents::RunState::STOPPED &&
+        (boot[0].pending(millis()) || boot[1].pending(millis()))) output.available_for_start = false;
     return output;
   }
   bool startup_inhibited(unsigned hp) const { return inhibited[hp - 1]; }
@@ -258,6 +271,7 @@ inline void reset() {
   oq_commissioning_active = oq_manual_hp_active = false;
   oq_manual_hp_stop_requested = false;
   oq_control_mode_code = 2;
+  oq_request::heating_publication = {};
   oq_cooling_stop_reason_code = 0;
   oq_commissioning_task_code = oq_commissioning::TASK_NONE;
   oq_incident_manager = {};
@@ -312,7 +326,7 @@ inline void reset() {
   oq_boot_resume_runtime::ota_hold_reader = nullptr;
   oq_boot_resume_runtime::minimum_flow_lph = 700;
   oq_boot_resume_runtime::read_sources = [](uint64_t) {
-    return oq_boot_resume_runtime::Sources{true, true, true, 1000};
+    return oq_boot_resume_runtime::Sources{true, true, true, 1000, true};
   };
   assert(queued(true, 3999, 4));  // Every gate test starts from a currently authorized pending request.
 }

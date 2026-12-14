@@ -253,7 +253,7 @@ void test_caps_and_comfort_limit() {
   assert(frequency.hz() == 30);
   Simulation held;
   held.boost(3);
-  held.dispatch.hp1.fixed_level = 1;
+  held.dispatch.hp1.feedback_hold_level = 1;
   held.dispatch.hp1.candidate.previous_applied_level = 1;
   held.dispatch.hp1.stop_inhibited = true;
   held.tick(held.room.now_ms + 5000);
