@@ -118,6 +118,9 @@ inline int update(bool hp1, bool allow_resume = false, bool inputs_ready = false
   if (!oq_hp_operation::initialized()) return 0;
   if (!id(oq_incident_manager).boot_resume_pending(hp, millis())) return 0;
   const auto safety = capture(hp1);
+  // A publication from before loss of selected inputs cannot become current
+  // again merely because those inputs return.
+  if (!safety.inputs_ready) oq_request::heating_publication.invalidate();
   return id(oq_incident_manager)
       .update_boot_resume(hp, safety.abort, safety.ready, inputs_ready && safety.inputs_ready, allow_resume, millis(),
                           safety.waiting_ot);

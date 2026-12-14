@@ -438,6 +438,17 @@ int main() {
       assert(physical[peer] == 0 && starts[peer] == 0);
       signal.state = 0;
       receipt.observe(0, clock_ms, true);
+      // The end of defrost alone is not a new-start permission. Complete the
+      // existing owner's ordinary handoff before allowing the idle peer.
+      assert(actuator.apply_level_(!owner_hp1, 1, false, cycle) == 0);
+      auto& boot = oq_incident_manager.boot[owner_hp1 ? 0 : 1];
+      boot.set_target(clock_ms, 1);
+      boot.dispatched(3999, 1, false); boot.observe(3999, 2, clock_ms);
+      boot.dispatched(1999, 1, false); boot.observe(1999, 1, clock_ms);
+      oq_request::heating_publication.publish_dispatch(2, oq_control_mode_code, true, clock_ms);
+      oq_request::heating_publication.publish_request(2, oq_control_mode_code, clock_ms);
+      assert(actuator.apply_level_(owner_hp1, 1, false, cycle) == 1);
+      assert(!boot.pending(clock_ms));
       assert(actuator.apply_level_(!owner_hp1, 1, false, cycle) == 1);
       assert(physical[peer] == 1 && starts[peer] == 1);
     }

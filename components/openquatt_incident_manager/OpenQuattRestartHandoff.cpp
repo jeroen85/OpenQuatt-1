@@ -261,7 +261,7 @@ bool initialize_restart_handoff(uint32_t minimum_off_ms) {
 bool restart_handoff_storage_ready() { return storage_ready; }
 
 bool boot_resume_eligible(uint8_t hp_index) {
-  return storage_ready &&
+  return storage_ready && !live_attempt_marked &&
          (hp_index == 0U ? restored_resume.hp_mask != 0U
                          : hp_index <= 2U && (restored_resume.hp_mask & (1U << (hp_index - 1U))) != 0U);
 }
@@ -285,17 +285,24 @@ bool live_boot_resume_eligible() {
 }
 
 bool begin_live_boot_resume() {
-  if (!live_boot_resume_eligible()) return false;
+  // Read the unresolved marker on every reset, including software/OTA.
+  // Otherwise a planned restart could reopen a failed controller-dip handoff.
+  const bool eligible = live_boot_resume_eligible();
   nvs_handle_t handle{};
-  if (!open_storage(&handle)) return false;
+  if (!open_storage(&handle)) {
+    live_attempt_marked = true;
+    return false;
+  }
   uint8_t mark = 0;
   const auto read = nvs_get_u8(handle, LIVE_ATTEMPT_KEY, &mark);
-  const bool claimed = read == ESP_ERR_NVS_NOT_FOUND && nvs_set_u8(handle, LIVE_ATTEMPT_KEY, 1U) == ESP_OK &&
+  const bool claimed = eligible && read == ESP_ERR_NVS_NOT_FOUND &&
+                       nvs_set_u8(handle, LIVE_ATTEMPT_KEY, 1U) == ESP_OK &&
                        nvs_commit(handle) == ESP_OK && nvs_get_u8(handle, LIVE_ATTEMPT_KEY, &mark) == ESP_OK &&
                        mark == 1U;
-  live_attempt_marked = claimed || read == ESP_OK;
+  live_attempt_marked = eligible || read != ESP_ERR_NVS_NOT_FOUND;
   nvs_close(handle);
-  if (!claimed) ESP_LOGI(TAG, "Live boot initialization withheld: unresolved marker or storage failure");
+  if (!claimed && live_attempt_marked)
+    ESP_LOGI(TAG, "Boot initialization withheld: unresolved marker or storage failure");
   return claimed;
 }
 
