@@ -46,6 +46,13 @@ struct FakeIncidentManager {
   bool startup_inhibited(unsigned hp) const { return inhibited[hp-1]; }
   bool boot_resume_pending(unsigned hp,uint32_t now) const { return units[hp-1].boot_resume.pending(now); }
   int boot_resume_level(unsigned hp) const { return units[hp-1].boot_resume.level(); }
+  bool boot_resume_initialized(unsigned hp,uint32_t now) const { return units[hp-1].boot_resume.initialized(now); }
+  bool boot_resume_allows_target(unsigned hp,uint32_t now,uint16_t address,int value) const {
+    return units[hp-1].boot_resume.allows_target(now,address,value);
+  }
+  void boot_resume_dispatched(unsigned hp,uint16_t start,uint16_t count,bool write) {
+    units[hp-1].boot_resume.dispatched(start,count,write);
+  }
   int update_boot_resume(unsigned hp,bool abort,bool ready,bool inputs,bool adopt,uint32_t now) {
     return units[hp-1].boot_resume.update(now,abort,ready,inputs,adopt);
   }
@@ -106,11 +113,14 @@ void setup() {
     boot.observe(2099,2,test_now_ms); boot.observe(2103,35,test_now_ms);
     assert(boot.readback_ready(test_now_ms));
     assert(boot.update(test_now_ms,false,true,true,true)==8);
-    assert(!boot.pending(test_now_ms) && boot.protection_hold(test_now_ms));
+    boot.set_target(test_now_ms,8);
+    boot.dispatched(3999,1,false); boot.observe(3999,2,test_now_ms);
+    boot.dispatched(1999,1,false); boot.observe(1999,8,test_now_ms);
+    assert(boot.update(test_now_ms,false,true,true,true)==0 && !boot.pending(test_now_ms));
   }
   oq_boot_resume_runtime::minimum_flow_lph=700;
   oq_boot_resume_runtime::read_sources=[](uint64_t) {
-    return oq_boot_resume_runtime::Sources{permission_valid,permission_on,flow_fresh,selected_flow};
+    return oq_boot_resume_runtime::Sources{permission_valid,permission_on,flow_fresh,selected_flow,true};
   };
   oq_boot_resume_runtime::ota_hold_reader=[](uint8_t hp,uint32_t now) { return handoff.cycle_hold(hp,now); };
 }

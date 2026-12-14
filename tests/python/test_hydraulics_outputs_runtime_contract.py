@@ -46,7 +46,7 @@ class HydraulicsOutputsRuntimeContractTest(unittest.TestCase):
 
     def test_pending_handoff_preserves_the_physical_pump_command(self) -> None:
         pending = FLOW_RUNTIME.index("waiting_for_boot_pump_ = true")
-        resumed = FLOW_RUNTIME.index("resumed_pump_(millis(), 0)", pending)
+        resumed = FLOW_RUNTIME.index("confirmed_pump_(0)", pending)
         self.assertIn("return;", FLOW_RUNTIME[pending:resumed])
         self.assertLess(resumed, FLOW_RUNTIME.index("postflow_recovery_.update"))
         pv = FLOW_RUNTIME.index("flow_lph = boot_pump.flow_lph", resumed)

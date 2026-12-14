@@ -47,6 +47,7 @@ int oq_request_mode_code{}, oq_request_owner_hp{}, oq_request_topology_code{};
 FakeSelect oq_request_reason{};
 int oq_heat_mode_code{}, oq_heat_last_mode_code{};
 uint32_t oq_heat_last_loop_ms{};
+bool oq_dual_hp_enabled{};
 int oq_ph_request_hp1_level{}, oq_ph_request_hp2_level{}, oq_ph_request_owner_hp{}, oq_ph_request_reason_code{};
 int oq_curve_dispatch_hp1_level{}, oq_curve_dispatch_hp2_level{}, oq_curve_request_owner_hp{},
     oq_curve_capacity_mode_code{};
@@ -321,23 +322,15 @@ struct PowerHouseDuo {
 
   dispatch::DispatchDecision dispatch_tick(float watts) {
     dispatch::DispatchInput input{test_now_ms, watts, true, true, true, {}, {}};
-    const bool pending_hp1 = oq_incident_manager.boot[0].pending(test_now_ms);
-    const bool pending_hp2 = oq_incident_manager.boot[1].pending(test_now_ms);
     for (bool first : {true, false}) {
       auto& pump = first ? input.hp1 : input.hp2;
       auto& service = first ? hp1_odu_defrost : hp2_odu_defrost;
-      const auto& boot = oq_incident_manager.boot[first ? 0 : 1];
       const auto incident = oq_incident_manager.get_outputs(first ? 1 : 2);
       const int previous = first ? hp1_last_applied_level : hp2_last_applied_level;
-      const bool pending = first ? pending_hp1 : pending_hp2;
-      const bool boot_hold = boot.protection_hold(test_now_ms);
       service.cycle.observe_mode((first ? hp1_working_mode : hp2_working_mode).state, test_now_ms);
       service.cycle.observe_bit(0, test_now_ms);
-      pump.candidate = oq_hp_candidate::candidate_during_boot_resume(
-          {previous, incident.available_for_start, incident.must_stop}, pending, boot.level(),
-          pending_hp1 || pending_hp2, dispatch::kMaxLevel);
-      pump.fixed_level = pending ? boot.level() : (boot_hold ? previous : 0);
-      pump.stop_inhibited = pending || boot_hold;
+      pump.candidate = {previous, incident.available_for_start, incident.must_stop};
+      pump.stop_inhibited = previous > 0 && !incident.available_for_start;
       pump.levels[kHouseLevel] = {true, true, true, kSingleHeatW, 1800.0f, kHouseFrequencyHz};
     }
     dispatch_state = dispatch::observe_protection(
@@ -348,13 +341,13 @@ struct PowerHouseDuo {
     oq_ph_request_hp2_level = decision.hp2_level;
     oq_ph_request_owner_hp = decision.owner_hp;
     oq_ph_request_reason_code = static_cast<int>(decision.reason);
+    oq_request::heating_publication.publish_dispatch(3, oq_control_mode_code, decision.output_valid, test_now_ms);
     return decision;
   }
 
   void apply_request_tick(bool inputs_ready = true) {
+    (void) inputs_ready;
     request.tick({test_now_ms, 5000, 15000, kRequestCadenceMs, 240, 0, 20});
-    actuator.resume_boot_cycle_(true, inputs_ready, test_now_ms);
-    actuator.resume_boot_cycle_(false, inputs_ready, test_now_ms);
     const int mode_code = oq_request_mode_code;
     TestActuator::Cycle cycle{{test_now_ms},
                               oq_frequency_runtime::capture(),
@@ -368,6 +361,8 @@ struct PowerHouseDuo {
   }
 
   dispatch::DispatchDecision tick(float watts, bool inputs_ready = true) {
+    actuator.resume_boot_cycle_(true, inputs_ready, test_now_ms);
+    actuator.resume_boot_cycle_(false, inputs_ready, test_now_ms);
     const auto decision = dispatch_tick(watts);
     apply_request_tick(inputs_ready);
     return decision;
@@ -506,37 +501,31 @@ void power_house_waits_for_boot_adoption_before_staging_the_peer() {
     (running_hp1 ? hp1_compressor_level : hp2_compressor_level).selected = kHouseLevel;
     bus.report(running_hp1);
     auto& raw = running_hp1 ? oq_sources::hp1 : oq_sources::hp2;
-    raw.water_out = {};
-    assert(!oq_boot_resume_runtime::capture(running_hp1).ready);
-    const auto acquiring = control.tick(control.demand(-5.0f));
-    assert(boot.pending(test_now_ms));
-    assert(adopted_level == 0 && bus.pending.empty());
-    assert(acquiring.owner_hp == (running_hp1 ? 1 : 2));
-    assert(acquiring.expected_w == kSingleHeatW && acquiring.deficit_w == kSingleHeatW);
     raw.water_out.observe(35.0f, test_now_ms, true);
     assert(oq_boot_resume_runtime::capture(running_hp1).ready);
-    control.tick(control.demand(-5.0f), false);
-    assert(boot.pending(test_now_ms) && adopted_level == 0);
+    control.actuator.resume_boot_cycle_(running_hp1, false, test_now_ms);
+    assert(adopted_level == kHouseLevel && boot.initialized(test_now_ms));
     assert(bus.pending.empty() && bus.pumps[idle].level == 0);
-
-    test_now_ms += 5000;
-    assert(control.tick(control.demand(-5.0f)).owner_hp == (running_hp1 ? 1 : 2));
-    assert(adopted_level == kHouseLevel && boot.protection_hold(test_now_ms));
-    assert(oq_ph_request_last_loop_ms == 0 && oq_curve_request_last_loop_ms == 0);
-    assert(bus.pending.empty() && bus.pumps[idle].level == 0);
-
-    ++test_now_ms;
-    const auto resumed = control.tick(control.demand(-5.0f));
-    assert(resumed.hp1_level == kHouseLevel && resumed.hp2_level == kHouseLevel);
-    const std::vector<ModbusFrame> peer_start{{!running_hp1, 3999, 2}, {!running_hp1, 1999, kHouseLevel}};
-    assert(bus.pending == peer_start);
+    const auto acquiring = control.tick(kDuoHeatW);
+    assert(acquiring.owner_hp == (running_hp1 ? 1 : 2));
+    assert(boot.pending(test_now_ms) && bus.pumps[idle].level == 0);
     bus.deliver();
-    assert(bus.sent == peer_start);
+    for (const uint16_t address : {3999, 1999}) {
+      const std::array<uint8_t, 5> read{3, static_cast<uint8_t>(address >> 8), static_cast<uint8_t>(address), 0, 1};
+      assert(oq_command_runtime::queued_address(running_hp1 ? hp1.address : hp2.address, read.data(), read.size()));
+      boot.observe(address, address == 3999 ? bus.pumps[running].mode : bus.pumps[running].level, test_now_ms);
+    }
+    ++test_now_ms;
+    control.tick(kDuoHeatW);
+    assert(!boot.pending(test_now_ms));
+    assert(oq_incident_manager.starts[running] == 0);
+    ++test_now_ms;
+    control.tick(kDuoHeatW);
+    bus.deliver();
     bus.report(!running_hp1);
     assert(bus.pumps[running].level == kHouseLevel && bus.pumps[idle].level == kHouseLevel);
     assert(oq_incident_manager.starts[running] == 0 && oq_incident_manager.starts[idle] == 1);
     assert(bus.rejected.empty());
-    assert(adopted_level == kHouseLevel && boot.protection_hold(test_now_ms));
   }
 }
 
