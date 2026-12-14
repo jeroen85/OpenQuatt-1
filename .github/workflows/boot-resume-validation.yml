@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: boot-resume-validation-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   host:
     runs-on: ubuntu-latest
@@ -32,3 +36,30 @@ jobs:
           OPENQUATT_TEST_SANITIZERS: address,undefined
         run: |
           python3 -m unittest -v tests.python.test_heating_curve_boot_resume_runtime tests.python.test_lowflow_defrost_runtime tests.python.test_restart_handoff_boot_contract tests.python.test_hydraulics_outputs_runtime_contract tests.python.test_manual_hp_start_runtime tests.python.test_lowflow_select_queue tests.python.test_lowflow_ota_safety tests.python.test_lowflow_defrost_write_gates tests.python.test_supervisory_state_runtime_contract
+
+  firmware-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.node-version'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build:web
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: .github/requirements-esphome.txt
+      - run: python3 -m pip install -r .github/requirements-esphome.txt
+      - name: Validate actual production Single, Duo and HIL configuration
+        run: |
+          esphome config configs/heatpump_controller_q/single.yaml > /tmp/oq-single-config.yaml
+          esphome config configs/heatpump_controller_q/duo.yaml > /tmp/oq-duo-config.yaml
+          esphome config configs/heatpump_controller_q/duo_hil.yaml > /tmp/oq-hil-config.yaml
+      - name: Generate firmware C++ for Single and Duo
+        run: |
+          esphome compile --only-generate configs/heatpump_controller_q/single.yaml
+          esphome compile --only-generate configs/heatpump_controller_q/duo.yaml
