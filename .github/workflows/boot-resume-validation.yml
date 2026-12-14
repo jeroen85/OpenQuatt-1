@@ -1,0 +1,31 @@
+name: Boot resume validation (branch only)
+
+on:
+  push:
+    branches:
+      - chatgpt/boot-resume-initialisatie
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - name: Inventory remaining legacy references
+        run: git grep -n -E 'PROTECTION_HOLD_MS|boot_protection_hold|candidate_during_boot_resume|fixed_boot_level|\.fixed_level|\.protection_hold\(' -- openquatt components tests docs || true
+      - name: Normal host regression suite
+        env:
+          CXX: clang++
+          OPENQUATT_TEST_SANITIZERS: address,undefined
+        run: python3 scripts/run_tests.py host
+      - name: Related Python runtime contracts
+        if: always()
+        env:
+          CXX: clang++
+          OPENQUATT_TEST_SANITIZERS: address,undefined
+        run: |
+          python3 -m unittest -v tests.python.test_heating_curve_boot_resume_runtime tests.python.test_lowflow_defrost_runtime tests.python.test_restart_handoff_boot_contract tests.python.test_hydraulics_outputs_runtime_contract tests.python.test_manual_hp_start_runtime tests.python.test_lowflow_select_queue tests.python.test_lowflow_ota_safety tests.python.test_lowflow_defrost_write_gates tests.python.test_supervisory_state_runtime_contract
