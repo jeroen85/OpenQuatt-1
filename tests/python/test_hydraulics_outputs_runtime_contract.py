@@ -52,8 +52,9 @@ class HydraulicsOutputsRuntimeContractTest(unittest.TestCase):
         pv = FLOW_RUNTIME.index("flow_lph = boot_pump.flow_lph", resumed)
         self.assertLess(FLOW_RUNTIME.index("id(flow_rate_selected).state", resumed), pv)
         self.assertLess(pv, FLOW_RUNTIME.index("oq_flow_control::update_pi"))
-        self.assertIn("if (resumed.pwm) {", FLOW_RUNTIME[resumed:pv])
-        self.assertIn('start_auto_(config, "boot handoff", resumed.pwm)', FLOW_RUNTIME)
+        self.assertIn('start_auto_(config, "observed circulation", boot_pump.pwm)', FLOW_RUNTIME)
+        self.assertIn("std::isfinite(boot_pump.flow_lph)", FLOW_RUNTIME)
+        self.assertIn("if (seed_running)", FLOW_RUNTIME)
 
     def test_hidden_flow_pwm_entities_are_fixed_build_contracts(self) -> None:
         for retired_id in ("oq_flow_frost_pwm", "oq_flow_auto_start_pwm"):

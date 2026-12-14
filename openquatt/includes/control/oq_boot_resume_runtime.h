@@ -49,8 +49,8 @@ inline Safety capture(bool hp1) {
   const bool permission_valid = sources.permission_valid;
   const bool permission_on = sources.permission_on;
   const unsigned hp = hp1 ? 1U : 2U;
-  const bool live = id(oq_incident_manager).boot_resume_live(hp) &&
-                    id(oq_incident_manager).boot_resume_pending(hp, millis());
+  const bool acquiring = id(oq_incident_manager).boot_resume_pending(hp, millis());
+  const bool live = acquiring && id(oq_incident_manager).boot_resume_live(hp);
   const bool waiting_ot = live && sources.waiting_ot;
   const bool flow_fresh = sources.flow_fresh;
   const bool flow_ok = flow_fresh && std::isfinite(minimum_flow_lph) && sources.flow_lph >= minimum_flow_lph;
@@ -87,6 +87,7 @@ inline Safety capture(bool hp1) {
       !oq_hp_operation::allows(hp1 ? 1U : 2U) || invalid_measurement || !controls || sources.supply_unsafe ||
       id(oq_commissioning_active) || oq_manual_hp::owns_control() || id(oq_control_mode_code) == 5 ||
       id(oq_strategy_active_code) == 1 || (service.loaded() && !service.automatic()) ||
+      (protected_cycle && !acquiring) ||
       (permission_valid && !permission_on && !protected_cycle) ||
       id(oq_water_temp_hard_trip_active) || id(oq_lowflow_fault_active) ||
       (flow_fresh && std::isfinite(minimum_flow_lph) && !flow_ok) ||
@@ -110,11 +111,22 @@ inline bool regular_request(uint32_t now) {
 inline bool hold_pumps(uint32_t now) {
   if (id(oq_lowflow_fault_active) || id(oq_water_temp_hard_trip_active)) return false;
   const auto& manager = id(oq_incident_manager);
-  if (manager.boot_resume_pending(1U, now)) return true;
+  const auto waiting = [&](unsigned hp) {
+    return manager.boot_resume_pending(hp, now) && !manager.boot_resume_initialized(hp, now);
+  };
+  if (waiting(1U)) return true;
 #if OQ_TOPOLOGY_DUO
-  if (manager.boot_resume_pending(2U, now)) return true;
+  if (waiting(2U)) return true;
+  const bool pending = manager.boot_resume_pending(1U, now) || manager.boot_resume_pending(2U, now);
+#else
+  const bool pending = manager.boot_resume_pending(1U, now);
 #endif
-  return false;
+  if (!pending) return false;
+  // Hydraulic release does not wait for compressor command confirmation.
+  // Never hand the PI a held flow or let CM0/CM1 write its boot output.
+  if (!oq_request::heating_cm_allows_hp(id(oq_control_mode_code))) return true;
+  const auto sources = read_sources == nullptr ? Sources{} : read_sources(oq_sources::monotonic_ms());
+  return !sources.flow_fresh || !oq_defrost::minimum_flow_ready(sources.flow_lph, minimum_flow_lph);
 }
 
 // Only the actuator advances the one-shot initialization. The write guard

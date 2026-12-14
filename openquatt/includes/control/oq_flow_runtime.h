@@ -147,10 +147,17 @@ class Runtime {
         cm_code == 100 && task_code != oq_commissioning::TASK_NONE &&
         (last_cm_code_ != 100 || last_task_code_ == oq_commissioning::TASK_NONE || last_task_code_ != task_code);
 
-    if ((was_flow_idle_ && !flow_idle) || cm100_task_started) {
+    PumpResume boot_pump{};
+    const bool seed_running = waiting_for_boot_pump_ && oq_request::heating_cm_allows_hp(cm_code) && !want_manual;
+    if (seed_running) {
+      auto_after_frost_ = false;
+      boot_pump = confirmed_pump_(0);
+      start_auto_(config, "observed circulation", boot_pump.pwm);
+    } else if ((was_flow_idle_ && !flow_idle) || cm100_task_started) {
       auto_after_frost_ = false;
       start_auto_(config, cm100_task_started ? "CM100-task" : "idle->*");
     }
+    if (!flow_idle) waiting_for_boot_pump_ = false;
     was_flow_idle_ = flow_idle;
     last_cm_code_ = cm_code;
     last_task_code_ = task_code;
@@ -202,24 +209,13 @@ class Runtime {
       return;
     }
 
-    if (was_manual_ && !want_manual) start_auto_(config, "MANUAL->AUTO");
+    if (was_manual_ && !want_manual && !seed_running) start_auto_(config, "MANUAL->AUTO");
     was_manual_ = want_manual;
 
     const bool manual_flow_pi =
         id(oq_manual_flow_active) && cm_code == 100 && task_code == oq_commissioning::TASK_MANUAL_FLOW;
     const bool hp_water_calibration_pi = id(oq_hp_water_calibration_active) && cm_code == 100 &&
                                          task_code == oq_commissioning::TASK_HP_WATER_CALIBRATION;
-    PumpResume boot_pump{};
-    if (waiting_for_boot_pump_) {
-      waiting_for_boot_pump_ = false;
-      if (!want_manual && !frost) {
-        const auto resumed = confirmed_pump_(0);
-        if (resumed.pwm) {
-          boot_pump = resumed;
-          start_auto_(config, "boot handoff", resumed.pwm);
-        }
-      }
-    }
     int pwm = oq_flow_control::clamp_ipwm((int)id(oq_flow_last_pwm));
     oq_flow_control::PostflowSample circulation{};
     int postflow_limit = 0;
@@ -253,7 +249,7 @@ class Runtime {
           cm_code, oq_manual_hp::owns_control(), id(oq_manual_hp1_mode_code), id(oq_manual_hp2_mode_code));
       float flow_lph =
           postflow ? (circulation.flow.valid ? circulation.flow.value : NAN) : id(flow_rate_selected).state;
-      if (boot_pump.pwm) flow_lph = boot_pump.flow_lph;
+      if (std::isfinite(boot_pump.flow_lph)) flow_lph = boot_pump.flow_lph;
       if (auto_after_frost_) {
         const int frost_pwm = oq_flow_control::clamp_ipwm(config.frost_ipwm);
         const auto resumed = cooling_target ? PumpResume{} : confirmed_pump_(frost_pwm);

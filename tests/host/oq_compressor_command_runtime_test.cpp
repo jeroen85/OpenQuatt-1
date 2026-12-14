@@ -148,6 +148,26 @@ void boot_adoption_requires_live_safety_and_comfort() {
   }
 }
 
+void hydraulic_release_does_not_wait_for_compressor_readback() {
+  prepare_running_boot();
+  auto& boot = oq_incident_manager.boot[0];
+  assert(oq_boot_resume_runtime::hold_pumps(test_now_ms));
+  assert(oq_boot_resume_runtime::update(true, true, false) == 17);
+  assert(boot.pending(test_now_ms));
+  oq_control_mode_code = 0;
+  assert(oq_boot_resume_runtime::hold_pumps(test_now_ms));
+  oq_control_mode_code = 2;
+  assert(!oq_boot_resume_runtime::hold_pumps(test_now_ms));
+  assert(queued(true, 2015, 400));
+  oq_boot_resume_runtime::read_sources = [](uint64_t) {
+    return oq_boot_resume_runtime::Sources{true, true, false, NAN, true};
+  };
+  assert(oq_boot_resume_runtime::hold_pumps(test_now_ms));
+  oq_lowflow_fault_active = true;
+  assert(!oq_boot_resume_runtime::hold_pumps(test_now_ms));
+  assert(queued(true, 2015, 50));  // A real safety command remains allowed.
+}
+
 void boot_protection_defers_regular_output_but_not_safety_stop() {
   for (bool defrost : {false, true}) {
     prepare_running_boot();
@@ -520,6 +540,7 @@ int main() {
   boot_reads_hold_all_writes_and_abort_on_safety_loss();
   boot_adoption_requires_live_safety_and_comfort();
   boot_protection_defers_regular_output_but_not_safety_stop();
+  hydraulic_release_does_not_wait_for_compressor_readback();
   ota_hold_blocks_writes_but_keeps_reads_and_releases_for_safety();
   shared_pump_hold_expires_and_releases_on_permission_loss();
   forced_defrost_requires_live_ownership_and_gates();
