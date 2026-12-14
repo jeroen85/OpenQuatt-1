@@ -47,14 +47,19 @@ class Policy {
     sample->observe(value, now);
     if (!active_()) return;
     const bool valid =
-        std::isfinite(value) && ((address == 3999 || address == 2099) ? value == 2.0f
+        std::isfinite(value) && (address == 3999 ? value == 2.0f
                                  : address == 1999 ? value >= 1.0f && value <= 20.0f && std::floor(value) == value
-                                                   : value > 0.5f);
-    // Standby, zero or invalid feedback is irrevocable for this boot.
+                                 : address == 2099 ? value == 2.0f || value == 4.0f
+                                                   : value >= 0.0f);
+    // Standby command, zero request or invalid feedback is irrevocable.
+    // Defrost mode and a temporarily paused compressor can be ODU-owned:
+    // revoke regular output immediately; only fresh cycle proof may retain it.
     if (!valid) {
       cancel();
       return;
     }
+    if ((address == 2099 && value != 2.0f) || (address == 2103 && value <= 0.5f))
+      target_ = reading_ = confirmed_ = 0;
     const uint8_t bit = address == 3999 ? 1U : address == 1999 ? 2U : 0U;
     if (bit && (reading_ & bit)) {
       reading_ &= ~bit;
@@ -86,12 +91,16 @@ class Policy {
   bool stop_required(uint32_t now) const {
     return phase_ == Phase::STOP_REQUIRED || (active_() && !pending(now));
   }
-  bool readback_ready(uint32_t now) const {
+  bool protected_readback_ready(uint32_t now) const {
     return requested_mode_.fresh(now, TELEMETRY_FRESH_MS) && requested_mode_.value == 2.0f &&
            requested_level_.fresh(now, COMMAND_FRESH_MS) && requested_level_.value >= 1.0f &&
            requested_level_.value <= 20.0f && std::floor(requested_level_.value) == requested_level_.value &&
-           actual_mode_.fresh(now, TELEMETRY_FRESH_MS) && actual_mode_.value == 2.0f &&
-           frequency_.fresh(now, TELEMETRY_FRESH_MS) && frequency_.value > 0.5f;
+           actual_mode_.fresh(now, TELEMETRY_FRESH_MS) &&
+           (actual_mode_.value == 2.0f || actual_mode_.value == 4.0f) &&
+           frequency_.fresh(now, TELEMETRY_FRESH_MS) && frequency_.value >= 0.0f;
+  }
+  bool readback_ready(uint32_t now) const {
+    return protected_readback_ready(now) && actual_mode_.value == 2.0f && frequency_.value > 0.5f;
   }
   int level() const {
     return requested_level_.seen && std::isfinite(requested_level_.value) && requested_level_.value >= 1.0f &&
@@ -101,12 +110,13 @@ class Policy {
   }
   // inputs_ready refers to a current completed regular decision, not a
   // prerequisite for initialising the real physical state.
-  int update(uint32_t now, bool abort, bool safety_ready, bool inputs_ready, bool allow_resume, bool waiting_ot = false) {
+  int update(uint32_t now, bool abort, bool safety_ready, bool inputs_ready, bool allow_resume, bool waiting_ot = false,
+             bool protected_cycle = false) {
     if (!pending(now)) {
       cancel();
       return 0;
     }
-    safety_ready = safety_ready && readback_ready(now);
+    safety_ready = safety_ready && (protected_cycle ? protected_readback_ready(now) : readback_ready(now));
     if (abort || (safety_seen_ && !safety_ready) ||
         (!safety_seen_ && static_cast<uint32_t>(now - started_ms_) >= SAFETY_ACQUISITION_MS)) {
       cancel();
@@ -114,6 +124,12 @@ class Policy {
     }
     safety_seen_ = safety_seen_ || safety_ready;
     if (!safety_ready) return 0;
+    // The existing ODU owns defrost/oil return. No regular target, new start
+    // or extra recovery window. Wait for fresh ordinary heating again.
+    if (protected_cycle) {
+      target_ = reading_ = confirmed_ = 0;
+      return 0;
+    }
     if (live_ && waiting_ot) {
       waited_for_ot_ = true;
       // The old actuator target cannot survive loss of input data.
@@ -144,7 +160,7 @@ class Policy {
     reading_ = confirmed_ = 0;
   }
   bool allows_target(uint32_t now, uint16_t address, int value) const {
-    return initialized(now) && target_ &&
+    return initialized(now) && readback_ready(now) && target_ &&
            ((address == 3999 && value == 2) || (address == 1999 && value == target_));
   }
   // Called at the bus dispatch boundary, not on enqueue or an optimistic

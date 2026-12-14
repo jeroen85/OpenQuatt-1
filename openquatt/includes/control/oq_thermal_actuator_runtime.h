@@ -100,9 +100,15 @@ class Runtime {
     if (inputs_ready && !id(oq_strategy_heat_request_active) &&
         !oq_request::heating_cm_allows_hp(id(oq_control_mode_code)) &&
         oq_request::heating_publication.current(id(oq_strategy_active_code), id(oq_control_mode_code), config.now_ms)) {
-      id(oq_incident_manager).boot_resume_target(1U, config.now_ms, 0);
+      const auto stop = [&](bool first) {
+        const unsigned hp = first ? 1U : 2U;
+        if (id(oq_incident_manager).boot_resume_pending(hp, config.now_ms) &&
+            !oq_boot_resume_runtime::capture(first).protected_cycle)
+          id(oq_incident_manager).boot_resume_target(hp, config.now_ms, 0);
+      };
+      stop(true);
 #if OQ_TOPOLOGY_DUO
-      id(oq_incident_manager).boot_resume_target(2U, config.now_ms, 0);
+      stop(false);
 #endif
     }
     this->resume_boot_cycle_(true, inputs_ready, config.now_ms);
@@ -570,7 +576,7 @@ class Runtime {
         (initializing && (boot_safety.abort || (boot.boot_resume_initialized(hp_index, millis()) && !boot_safety.ready)));
     if (initializing && safety_stop) boot.boot_resume_target(hp_index, millis(), 0);
     if (initializing && !safety_stop &&
-        (!boot.boot_resume_initialized(hp_index, millis()) || !oq_boot_resume_runtime::regular_request(millis()) ||
+        (boot_safety.protected_cycle || !boot.boot_resume_initialized(hp_index, millis()) || !oq_boot_resume_runtime::regular_request(millis()) ||
          !cycle.request_thermal_active || cycle.request_mode_code != 2 || cycle.manual_service_active))
       return previous;
     if (defrost->cycle.telemetry_fault(cycle.config.now_ms)) requested = level = 0;

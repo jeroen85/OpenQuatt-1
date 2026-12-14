@@ -54,8 +54,8 @@ struct FakeIncidentManager {
   void boot_resume_dispatched(unsigned hp,uint16_t start,uint16_t count,bool write) {
     units[hp-1].boot_resume.dispatched(start,count,write);
   }
-  int update_boot_resume(unsigned hp,bool abort,bool ready,bool inputs,bool adopt,uint32_t now, bool waiting_ot=false) {
-    return units[hp-1].boot_resume.update(now,abort,ready,inputs,adopt,waiting_ot);
+  int update_boot_resume(unsigned hp,bool abort,bool ready,bool inputs,bool adopt,uint32_t now, bool waiting_ot=false, bool protected_cycle=false) {
+    return units[hp-1].boot_resume.update(now,abort,ready,inputs,adopt,waiting_ot, protected_cycle);
   }
 ''' + candidate + "\n};"
     prefix = prefix.replace(old_manager.group(), replacement)

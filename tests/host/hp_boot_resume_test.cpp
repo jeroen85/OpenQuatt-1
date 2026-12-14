@@ -72,7 +72,45 @@ static void live_wait_for_ot_has_absolute_limit() {
   assert(planned.stop_required(120000));
 }
 
+static void protection_revokes_target_without_new_deadline() {
+  Policy boot;
+  boot.begin(true, 0);
+  observe_running(boot, 1000);
+  assert(boot.update(1000, false, true, true, true) == 7);
+  boot.set_target(1000, 7);
+  assert(boot.allows_target(1000, 1999, 7));
+  boot.observe(2099, 4, 2000);
+  boot.observe(2103, 0, 2000);
+  assert(!boot.allows_target(2000, 1999, 7));
+  assert(boot.update(2000, false, true, false, false, false, true) == 0);
+  assert(boot.pending(2000));
+  observe_running(boot, 3000);
+  assert(!boot.allows_target(3000, 1999, 7));
+  boot.set_target(3000, 6);
+  assert(boot.allows_target(3000, 1999, 6));
+  boot.observe(2103, 0, 4000);
+  assert(boot.update(4000, false, true, true, true) == 0);
+  assert(boot.stop_required(4000));  // No positive protection evidence.
+
+  Policy defrost;
+  defrost.begin(true, 0);
+  observe_running(defrost, 1000);
+  defrost.observe(2099, 4, 1000);
+  assert(defrost.update(1000, false, true, false, true, false, true) == 0);
+  assert(defrost.pending(1000) && !defrost.initialized(1000));
+  assert(!defrost.allows_target(1000, 3999, 2));
+  assert(defrost.update(2000, true, true, false, true, false, true) == 0);
+  assert(defrost.stop_required(2000));  // Hard trip always wins.
+
+  Policy invalid;
+  invalid.begin(true, 0);
+  observe_running(invalid, 1000);
+  invalid.observe(2103, NAN, 1001);
+  assert(invalid.stop_required(1001));
+}
+
 int main() {
+  protection_revokes_target_without_new_deadline();
   live_wait_for_ot_has_absolute_limit();
   bootstrap_safety_precedes_existing_link_release();
   Policy cold;
@@ -150,7 +188,7 @@ int main() {
   assert(stale.update(25001, false, false, true, true) == 0);
   assert(stale.stop_required(25001));
 
-  for (auto address : {3999, 1999, 2099, 2103}) {
+  for (auto address : {3999, 1999, 2099}) {
     Policy stopping;
     stopping.begin(true, 0);
     observe_running(stopping, 10000);
@@ -163,7 +201,7 @@ int main() {
     invalid.observe(address, NAN, 10000);
     assert(invalid.stop_required(10000));
   }
-  for (float mode : {1.0f, 3.0f, 4.0f}) {
+  for (float mode : {1.0f, 3.0f}) {
     Policy other_mode;
     other_mode.begin(true, 0);
     other_mode.observe(2099, mode, 1000);

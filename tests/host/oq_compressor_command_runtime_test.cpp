@@ -11,7 +11,7 @@ void boot_reads_hold_all_writes_and_abort_on_safety_loss() {
   reset();
   auto& boot = oq_incident_manager.boot[0];
   boot.begin(true, test_now_ms);
-  for (const auto address : {1999, 3999, 2010, 2015}) {
+  for (const auto address : {1999, 3999, 2006, 2010, 2015}) {
     assert(!queued(true, address, 0));
     assert(!oq_command_runtime::guarded_write(true, address, 0));
   }
@@ -113,17 +113,11 @@ void boot_adoption_requires_live_safety_and_comfort() {
   assert(oq_boot_resume_runtime::update(true, true, true) == 0);
   assert(!boot.pending(test_now_ms));
 
-  for (int fault = 0; fault < 9; ++fault) {
+  for (int fault = 2; fault < 9; ++fault) {
     prepare_running_boot();
     assert(oq_boot_resume_runtime::update(true, true, false) == 17);
     switch (fault) {
-      case 0:
-        oq_sources::hp1.defrost.observe(1, test_now_ms, true);
-        break;
-      case 1:
-        oq_sources::hp1.status_2119.observe(8, test_now_ms, true);
-        break;
-      case 2:
+        case 2:
         oq_sources::hp1.water_out.observe(NAN, test_now_ms, false);
         break;
       case 3:
@@ -151,6 +145,29 @@ void boot_adoption_requires_live_safety_and_comfort() {
     }
     assert(oq_boot_resume_runtime::update(true, true, true) == 0);
     assert(oq_incident_manager.boot[0].stop_required(test_now_ms));
+  }
+}
+
+void boot_protection_defers_regular_output_but_not_safety_stop() {
+  for (bool defrost : {false, true}) {
+    prepare_running_boot();
+    auto& boot = oq_incident_manager.boot[0];
+    assert(oq_boot_resume_runtime::update(true, true, false) == 17);
+    oq_request::heating_publication.publish_dispatch(3, 2, true, test_now_ms);
+    oq_request::heating_publication.publish_request(3, 2, test_now_ms);
+    boot.set_target(test_now_ms, 17);
+    if (defrost)
+      oq_sources::hp1.defrost.observe(1, test_now_ms, true);
+    else
+      oq_sources::hp1.status_2119.observe(8, test_now_ms, true);
+    assert(!queued(true, 1999, 17));
+    assert(!queued(true, 3999, 0));
+    assert(oq_boot_resume_runtime::update(true, true, true) == 0 && boot.pending(test_now_ms));
+    assert(!boot.allows_target(test_now_ms, 1999, 17));
+    oq_lowflow_fault_active = true;
+    assert(queued(true, 3999, 0));
+    oq_boot_resume_runtime::update(true, true, false);
+    assert(boot.stop_required(test_now_ms));
   }
 }
 
@@ -502,6 +519,7 @@ int main() {
   confirmed_dew_stop_revalidates_queued_cooling_without_changing_heating_or_manual();
   boot_reads_hold_all_writes_and_abort_on_safety_loss();
   boot_adoption_requires_live_safety_and_comfort();
+  boot_protection_defers_regular_output_but_not_safety_stop();
   ota_hold_blocks_writes_but_keeps_reads_and_releases_for_safety();
   shared_pump_hold_expires_and_releases_on_permission_loss();
   forced_defrost_requires_live_ownership_and_gates();

@@ -52,7 +52,7 @@ class LowflowDefrostRuntimeTest(unittest.TestCase):
 // This regression exercises the established safety chain after ordinary boot.
 // Active boot acquisition is executed in oq_compressor_command_runtime_test.
 namespace oq_boot_resume_runtime {
-struct Safety { bool abort=false, ready=false; };
+struct Safety { bool abort=false, ready=false, protected_cycle=false; };
 inline int update(bool, bool=false, bool=false) { return 0; }
 inline bool regular_request(uint32_t now) { return oq_request::heating_publication.request_current(3,2,now); }
 inline bool ota_hold(bool) { return false; }

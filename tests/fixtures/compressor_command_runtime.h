@@ -67,8 +67,8 @@ struct FakeIncidentManager {
     boot[hp - 1].dispatched(start, count, write);
   }
   int boot_resume_level(unsigned hp) const { return boot[hp - 1].level(); }
-  int update_boot_resume(unsigned hp, bool abort, bool safety, bool inputs, bool adopt, uint32_t now, bool waiting_ot=false) {
-    const auto seed = boot[hp - 1].update(now, abort || get_outputs(hp).must_stop, safety, inputs, adopt, waiting_ot);
+  int update_boot_resume(unsigned hp, bool abort, bool safety, bool inputs, bool adopt, uint32_t now, bool waiting_ot=false, bool protected_cycle=false) {
+    const auto seed = boot[hp - 1].update(now, abort || get_outputs(hp).must_stop, safety, inputs, adopt, waiting_ot, protected_cycle);
     if (seed) inhibited[hp - 1] = false;
     if (boot[hp - 1].stop_required(now)) inhibited[hp - 1] = true;
     return seed;

@@ -30,7 +30,7 @@ inline bool guarded_write(bool hp1, uint16_t address, int value, bool queued = f
 #endif
     return true;
   }
-  if (address == 2006) return true;
+  if (address == 2006) return !manager.boot_resume_pending(hp, now);
   if (value != 0 && !oq_hp_operation::allows(hp)) return false;
   const auto incident = id(oq_incident_manager).get_outputs(hp);
   const bool hard_stop = id(oq_water_temp_hard_trip_active) || id(oq_lowflow_fault_active) || incident.must_stop ||
@@ -43,7 +43,8 @@ inline bool guarded_write(bool hp1, uint16_t address, int value, bool queued = f
                      (pending && (boot_safety.abort ||
                                   (manager.boot_resume_initialized(hp, now) && !boot_safety.ready)));
   if (pending && !fault &&
-      (!oq_boot_resume_runtime::regular_request(now) || !manager.boot_resume_allows_target(hp, now, address, value)))
+      (boot_safety.protected_cycle || !oq_boot_resume_runtime::regular_request(now) ||
+       !manager.boot_resume_allows_target(hp, now, address, value)))
     return false;
   if (value != 0 && manager.startup_inhibited(hp)) return false;
   if (safety_stop != nullptr) *safety_stop = fault && !queued;

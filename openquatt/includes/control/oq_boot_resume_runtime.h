@@ -33,7 +33,7 @@ inline Sources (*read_sources)(uint64_t now) = nullptr;
 struct Safety {
   bool abort;
   bool ready;
-  bool waiting_ot{false}, inputs_ready{true};
+  bool waiting_ot{false}, inputs_ready{true}, protected_cycle{false};
 };
 
 inline Safety capture(bool hp1) {
@@ -65,9 +65,14 @@ inline Safety capture(bool hp1) {
       raw.water_in.fresh(now, fresh_ms) && raw.water_out.fresh(now, fresh_ms) && raw.outside.fresh(now, fresh_ms);
   const bool cycle_fresh = raw.working_mode.fresh(now, fresh_ms) && raw.compressor_frequency.fresh(now, fresh_ms) &&
                            raw.defrost.fresh(now, fresh_ms) && raw.status_2119.fresh(now, fresh_ms);
-  const bool normal_heating = cycle_fresh && raw.working_mode.value == 2.0f && raw.compressor_frequency.value > 0.5f &&
-                              raw.defrost.value == 0.0f &&
-                              (static_cast<uint16_t>(raw.status_2119.value) & 0x0008U) == 0U;
+  const bool heating_mode = cycle_fresh && raw.working_mode.value == 2.0f;
+  const bool protected_cycle = cycle_fresh && (heating_mode || raw.working_mode.value == 4.0f) &&
+                               raw.compressor_frequency.value >= 0.0f &&
+                               (raw.working_mode.value == 4.0f || raw.defrost.value != 0.0f ||
+                                (static_cast<uint16_t>(raw.status_2119.value) & 0x0008U) != 0U ||
+                                (raw.status_2108.fresh(now, fresh_ms) &&
+                                 (static_cast<uint16_t>(raw.status_2108.value) & 0x0040U) != 0U));
+  const bool normal_heating = heating_mode && raw.compressor_frequency.value > 0.5f && !protected_cycle;
   const int level = id(oq_incident_manager).boot_resume_level(hp1 ? 1U : 2U);
   const auto frequency = oq_frequency_runtime::capture();
   const bool level_allowed = frequency.frequency_allowed(hp1, 2, level);
@@ -82,15 +87,16 @@ inline Safety capture(bool hp1) {
       !oq_hp_operation::allows(hp1 ? 1U : 2U) || invalid_measurement || !controls || sources.supply_unsafe ||
       id(oq_commissioning_active) || oq_manual_hp::owns_control() || id(oq_control_mode_code) == 5 ||
       id(oq_strategy_active_code) == 1 || (service.loaded() && !service.automatic()) ||
-      (permission_valid && !permission_on) || id(oq_water_temp_hard_trip_active) || id(oq_lowflow_fault_active) ||
+      (permission_valid && !permission_on && !protected_cycle) ||
+      id(oq_water_temp_hard_trip_active) || id(oq_lowflow_fault_active) ||
       (flow_fresh && std::isfinite(minimum_flow_lph) && !flow_ok) ||
-      (raw.defrost.fresh(now, fresh_ms) && raw.defrost.value != 0.0f) ||
-      (raw.status_2119.fresh(now, fresh_ms) && (static_cast<uint16_t>(raw.status_2119.value) & 0x0008U) != 0U) ||
       (identity && measurements && level > 0 && !level_allowed);
-  return {explicit_abort, controls && ((permission_valid && permission_on) || (!permission_valid && waiting_ot)) &&
-                              identity && measurements && normal_heating && flow_ok && level_allowed && sources.supply_ready &&
-                              (!live || sources.inputs_ready || waiting_ot),
-          waiting_ot, sources.inputs_ready && permission_valid && permission_on};
+  return {explicit_abort, controls && (protected_cycle || (permission_valid && permission_on) ||
+                                       (!permission_valid && waiting_ot)) &&
+                              identity && measurements && (normal_heating || protected_cycle) && flow_ok &&
+                              level_allowed && sources.supply_ready &&
+                              (protected_cycle || !live || sources.inputs_ready || waiting_ot),
+          waiting_ot, !protected_cycle && sources.inputs_ready && permission_valid && permission_on, protected_cycle};
 }
 
 inline bool regular_request(uint32_t now) {
@@ -123,7 +129,7 @@ inline int update(bool hp1, bool allow_resume = false, bool inputs_ready = false
   if (!safety.inputs_ready) oq_request::heating_publication.invalidate();
   return id(oq_incident_manager)
       .update_boot_resume(hp, safety.abort, safety.ready, inputs_ready && safety.inputs_ready, allow_resume, millis(),
-                          safety.waiting_ot);
+                          safety.waiting_ot, safety.protected_cycle);
 }
 #undef OQ_RESUME_SECONDARY_ID
 }  // namespace oq_boot_resume_runtime

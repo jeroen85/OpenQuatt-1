@@ -51,8 +51,8 @@ def fixture_prefix(real_incidents=False):
   void boot_resume_dispatched(unsigned hp,uint16_t start,uint16_t count,bool write) {
     boot[hp-1].dispatched(start,count,write);
   }
-  int update_boot_resume(unsigned hp, bool abort, bool safety, bool inputs, bool adopt, uint32_t now, bool waiting_ot=false) {
-    return boot[hp-1].update(now, abort || engines[hp-1].outputs().must_stop, safety, inputs, adopt, waiting_ot);
+  int update_boot_resume(unsigned hp, bool abort, bool safety, bool inputs, bool adopt, uint32_t now, bool waiting_ot=false, bool protected_cycle=false) {
+    return boot[hp-1].update(now, abort || engines[hp-1].outputs().must_stop, safety, inputs, adopt, waiting_ot, protected_cycle);
   }
 };""")
     return prefix

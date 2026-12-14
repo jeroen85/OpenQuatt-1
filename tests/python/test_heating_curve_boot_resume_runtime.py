@@ -137,9 +137,9 @@ struct IncidentManager {
   bool boot_resume_live(unsigned unit) const { return boot[unit-1].live(); }
   bool boot_resume_initialized(unsigned unit,uint32_t now) const { return boot[unit-1].initialized(now); }
   void boot_resume_target(unsigned unit,uint32_t now,int level) { boot[unit-1].set_target(now,level); }
-  int update_boot_resume(unsigned unit,bool abort,bool safety,bool inputs,bool adopt,uint32_t now, bool waiting_ot=false) {
+  int update_boot_resume(unsigned unit,bool abort,bool safety,bool inputs,bool adopt,uint32_t now, bool waiting_ot=false, bool protected_cycle=false) {
     return boot[unit-1].update(now,abort || hp[unit-1].must_stop,safety,inputs,
-                               adopt && hp[unit-1].available_for_start,waiting_ot);
+                               adopt && hp[unit-1].available_for_start,waiting_ot, protected_cycle);
   }
   bool startup_inhibited(unsigned unit) const { return boot[unit-1].stop_required(clock_ms); }
   uint32_t minimum_off_remaining_ms(unsigned,uint32_t) const { return 0; }
@@ -147,7 +147,7 @@ struct IncidentManager {
   void request_stop(unsigned unit,uint32_t) { hp[unit-1].run_state=oq_incidents::RunState::STOPPING; }
 } oq_incident_manager;
 namespace oq_boot_resume_runtime {
-struct Safety { bool abort=false, ready=true, waiting_ot=false, inputs_ready=true; } safety[2];
+struct Safety { bool abort=false, ready=true, waiting_ot=false, inputs_ready=true, protected_cycle=false; } safety[2];
 inline bool ota_hold(bool) { return false; }
 inline Safety capture(bool hp1) { return safety[hp1?0:1]; }
 inline bool regular_request(uint32_t now) { return oq_request::heating_publication.request_current(2,oq_control_mode_code,now); }
