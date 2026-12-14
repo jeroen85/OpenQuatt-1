@@ -1,0 +1,29 @@
+name: Boot resume experiment (branch only)
+
+on:
+  push:
+    branches:
+      - chatgpt/boot-resume-initialisatie
+    paths:
+      - 'tests/experiments/boot_resume_initialization/**'
+      - '.github/workflows/boot-resume-experiment.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - name: Pure policy with UBSan
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/experiments/boot_resume_initialization/policy_test.cpp -o /tmp/oq-resume-policy
+          /tmp/oq-resume-policy
+      - name: Real host chain and experimental replacement
+        env:
+          CXX: clang++
+          OPENQUATT_TEST_SANITIZERS: address,undefined
+        run: python3 tests/experiments/boot_resume_initialization/chain_probe.py
