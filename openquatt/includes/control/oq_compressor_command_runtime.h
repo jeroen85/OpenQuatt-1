@@ -21,15 +21,13 @@ inline bool guarded_write(bool hp1, uint16_t address, int value, bool queued = f
   if (safety_stop != nullptr) *safety_stop = false;
   const unsigned hp = hp1 ? 1U : 2U;
   if (!oq_hp_operation::initialized() || oq_boot_resume_runtime::ota_hold(hp1)) return false;
-  oq_boot_resume_runtime::update(hp1);
-  if (id(oq_incident_manager).boot_resume_pending(hp, millis())) return false;
+  const uint32_t now = millis();
+  auto& manager = id(oq_incident_manager);
   if (address == 2010 || address == 2015) {
+    if (oq_boot_resume_runtime::hold_pumps(now)) return false;
 #if OQ_TOPOLOGY_DUO
-    // A stopped peer can own the shared circulation during running acquisition.
-    oq_boot_resume_runtime::update(!hp1);
-    if (id(oq_incident_manager).boot_resume_pending(hp1 ? 2U : 1U, millis())) return false;
-#endif
     if (oq_boot_resume_runtime::ota_hold(!hp1)) return false;
+#endif
     return true;
   }
   if (address == 2006) return true;
@@ -39,7 +37,15 @@ inline bool guarded_write(bool hp1, uint16_t address, int value, bool queued = f
                          incident.run_state == oq_incidents::RunState::STOPPING ||
                          incident.run_state == oq_incidents::RunState::STOP_UNCONFIRMED;
   auto& service = hp1 ? id(hp1_odu_defrost) : OQ_COMMAND_SECONDARY_ID(odu_defrost);
-  const bool fault = hard_stop || service.cycle.telemetry_fault(millis());
+  const bool pending = manager.boot_resume_pending(hp, now);
+  const auto boot_safety = pending ? oq_boot_resume_runtime::capture(hp1) : oq_boot_resume_runtime::Safety{};
+  const bool fault = hard_stop || service.cycle.telemetry_fault(now) ||
+                     (pending && (boot_safety.abort ||
+                                  (manager.boot_resume_initialized(hp, now) && !boot_safety.ready)));
+  if (pending && !fault &&
+      (!oq_boot_resume_runtime::regular_request(now) || !manager.boot_resume_allows_target(hp, now, address, value)))
+    return false;
+  if (value != 0 && manager.startup_inhibited(hp)) return false;
   if (safety_stop != nullptr) *safety_stop = fault && !queued;
   if (queued && address == 3999 && value == 4) {
     const bool online = hp1 ? id(hp1_is_online) : OQ_COMMAND_SECONDARY_ID(is_online);
@@ -125,10 +131,20 @@ inline bool queued_command(bool hp1, const uint8_t* pdu, size_t size) {
   return allowed;
 }
 inline bool queued_address(uint8_t address, const uint8_t* pdu, size_t size) {
-  if (address == id(hp1).device_address()) return queued_command(true, pdu, size);
+  const unsigned hp = address == id(hp1).device_address() ? 1U
 #if OQ_TOPOLOGY_DUO
-  if (address == id(hp2).device_address()) return queued_command(false, pdu, size);
+                     : address == id(hp2).device_address() ? 2U
 #endif
+                                                          : 0U;
+  if (!hp) return true;
+  if (!queued_command(hp == 1U, pdu, size)) return false;
+  // The hub invokes this for the actual selected frame, including retries.
+  // Readbacks on the controller entities can now distinguish pre-target polls.
+  if (size >= 5 && (pdu[0] == 3 || pdu[0] == 6 || pdu[0] == 16)) {
+    const uint16_t start = oq_command_guard::word(pdu + 1);
+    const uint16_t count = pdu[0] == 6 ? 1U : oq_command_guard::word(pdu + 3);
+    id(oq_incident_manager).boot_resume_dispatched(hp, start, count, pdu[0] != 3);
+  }
   return true;
 }
 #undef OQ_COMMAND_SECONDARY_ID

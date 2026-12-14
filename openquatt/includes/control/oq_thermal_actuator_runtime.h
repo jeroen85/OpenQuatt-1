@@ -94,6 +94,16 @@ class Runtime {
                               (id(oq_strategy_active_code) == 2 || id(oq_strategy_active_code) == 3) &&
                               id(oq_strategy_output_source_code) == id(oq_strategy_active_code) &&
                               static_cast<uint32_t>(config.now_ms - id(oq_strategy_output_updated_ms)) <= 30000U;
+    // A confirmed ordinary no-heat result outside a heating CM is not a
+    // reason to retain a previously running compressor until the deadline.
+    if (inputs_ready && !id(oq_strategy_heat_request_active) &&
+        oq_request::heating_publication.current(id(oq_strategy_active_code), id(oq_control_mode_code), config.now_ms) &&
+        !oq_request::heating_cm_allows_hp(id(oq_control_mode_code))) {
+      id(oq_incident_manager).boot_resume_target(1U, config.now_ms, 0);
+#if OQ_TOPOLOGY_DUO
+      id(oq_incident_manager).boot_resume_target(2U, config.now_ms, 0);
+#endif
+    }
     this->resume_boot_cycle_(true, inputs_ready, config.now_ms);
 #if OQ_TOPOLOGY_DUO
     this->resume_boot_cycle_(false, inputs_ready, config.now_ms);
@@ -460,7 +470,8 @@ class Runtime {
 
  private:
   void resume_boot_cycle_(bool hp1, bool inputs_ready, uint32_t now) {
-    const int level = oq_boot_resume_runtime::update(hp1, true, inputs_ready);
+    (void)inputs_ready;
+    const int level = oq_boot_resume_runtime::update(hp1, true, false);
     if (level <= 0) return;
     // This is continuation, not a new start or a new quota entry. Start the
     // minimum-runtime clock conservatively now; pre-reboot runtime is unknown.
@@ -472,6 +483,13 @@ class Runtime {
     // Re-score the adopted topology on the next tick of either strategy.
     id(oq_ph_request_last_loop_ms) = 0;
     id(oq_curve_request_last_loop_ms) = 0;
+    id(oq_heat_last_loop_ms) = 0;
+    oq_request::heating_publication.invalidate();
+#if OQ_TOPOLOGY_DUO
+    if (oq_request::heating_cm_allows_hp(id(oq_control_mode_code))) {
+      id(oq_dual_hp_enabled) = id(hp1_last_applied_level) > 0 && id(hp2_last_applied_level) > 0;
+    }
+#endif
   }
 
   void publish_frequency_limit_block_(bool is_hp1, const Cycle& cycle) {
@@ -533,10 +551,8 @@ class Runtime {
     const bool stop_pending = incident.run_state == oq_incidents::RunState::STOPPING ||
                               incident.run_state == oq_incidents::RunState::STOP_UNCONFIRMED;
     // STOPPING may outlive its global cause without must_stop; finish the physical stop before defrost.
-    oq_boot_resume_runtime::update(is_hp1);
-    if (id(oq_incident_manager).boot_resume_pending(hp_index, cycle.config.now_ms)) return previous;
-    // A protection cycle starting AFTER adoption retains the existing ODU
-    // ownership path below. The extra boot hold only covers normal heating.
+    auto& boot = id(oq_incident_manager);
+    const bool initializing = boot.boot_resume_pending(hp_index, millis());
     const auto& raw = is_hp1 ? oq_sources::hp1
 #if OQ_TOPOLOGY_DUO
                              : oq_sources::hp2;
@@ -544,19 +560,17 @@ class Runtime {
                              : oq_sources::hp1;
 #endif
     const bool oil_return = raw.status_2119.valid && (static_cast<uint16_t>(raw.status_2119.value) & 0x0008U) != 0U;
-    // Use live time: the tick snapshot can predate adoption and underflow this hold's unsigned elapsed time.
-    const bool boot_hold = id(oq_incident_manager).boot_protection_hold(hp_index, millis()) &&
-                           !defrost->cycle.observed_active() && !defrost->holding() && !oil_return;
-    const auto boot_safety = boot_hold ? oq_boot_resume_runtime::capture(is_hp1) : oq_boot_resume_runtime::Safety{};
+    const auto boot_safety = initializing ? oq_boot_resume_runtime::capture(is_hp1) : oq_boot_resume_runtime::Safety{};
     const bool safety_stop =
         stop_pending || this->defrost_safety_stop_(is_hp1) ||
         (!(cycle.manual_service_active && requested > 0 && oq_manual_hp::positive_cooling_request(is_hp1)) &&
          oq_cooling::confirmed_dew_stop_requires_off(id(oq_cooling_stop_reason_code),
                                                      cycle.request_mode_code == 1 || was_cooling)) ||
-        (boot_hold && (boot_safety.abort || !boot_safety.ready));
-    // Unknown defrost/oil-return tails are reconstructed as a conservative
-    // three-minute hold. Safety/permission loss always ends this hold.
-    if (boot_hold && previous > 0 && !safety_stop && cycle.frequency.frequency_allowed(is_hp1, 2, previous))
+        (initializing && (boot_safety.abort || (boot.boot_resume_initialized(hp_index, millis()) && !boot_safety.ready)));
+    if (initializing && safety_stop) boot.boot_resume_target(hp_index, millis(), 0);
+    if (initializing && !safety_stop &&
+        (!boot.boot_resume_initialized(hp_index, millis()) || !oq_boot_resume_runtime::regular_request(millis()) ||
+         !cycle.request_thermal_active || cycle.request_mode_code != 2 || cycle.manual_service_active))
       return previous;
     if (defrost->cycle.telemetry_fault(cycle.config.now_ms)) requested = level = 0;
     // Preserve the current command while the ODU owns the cycle. Hard safety
@@ -771,6 +785,9 @@ class Runtime {
       cycle.cooling_stop_armed = true;
     }
 
+    // Only the ordinary actuator's final mapped command becomes a target.
+    // No earlier dispatcher value or stored command can authorize a write.
+    if (initializing) boot.boot_resume_target(hp_index, millis(), command.physical_level);
     bool safe_mode_written = false;
     if (applied > 0) {
       const bool authorized = oq_incident_actuator::apply_start_gate_before_active_write(
@@ -789,6 +806,7 @@ class Runtime {
             safe_mode_written = true;
           });
       if (!authorized) {
+        if (initializing) boot.boot_resume_target(hp_index, millis(), 0);
         applied = 0;
         command = {};
         block_reason = "waiting for incident-manager start release";
@@ -835,6 +853,8 @@ class Runtime {
                                     requested, candidate_aux_s);
     this->note_cooling_start_refuse_(is_hp1, requested, previous, applied, preflight, candidate_aux_s, cycle);
     this->write_level(is_hp1, command.physical_level, force_safe_write);
+    if (initializing && applied > 0 && oq_boot_resume_runtime::regular_request(millis()))
+      oq_boot_resume_runtime::update(is_hp1, true, true);
     return command.control_level;
   }
 

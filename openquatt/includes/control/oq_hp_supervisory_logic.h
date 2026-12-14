@@ -230,6 +230,7 @@ struct HeatingModeInputs {
   bool hp_available = false;
   bool power_house_active = false;
   bool boiler_assist_enabled = false;
+  bool continuing_verified_heating = false;
 };
 
 struct HeatingModeDecision {
@@ -278,6 +279,9 @@ inline HeatingModeDecision decide_heating_mode(const HeatingModeInputs& inputs) 
           recovered_mode == 3 ? "CM4 -> CM3 continuous boiler handback" : "CM4 -> CM2 HP recovery handback",
       };
     }
+    if ((inputs.current_mode == 0 || inputs.current_mode == 1) && inputs.hp_available &&
+        inputs.continuing_verified_heating)
+      return HeatingModeDecision{2, -1, false, "confirmed circulation already heating"};
     return HeatingModeDecision{1, 2, false, "heating request waiting for CM1 hold"};
   }
 

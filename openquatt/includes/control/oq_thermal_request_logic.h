@@ -7,6 +7,39 @@
 
 namespace oq_request {
 
+// Publication of the completed ordinary heating dispatch and downstream
+// request. A new dispatch invalidates the previous request even if its levels
+// happen to be equal. No boot or reset semantics belong in the strategies.
+struct HeatingPublication {
+  uint32_t revision{0}, request_revision{0}, at_ms{0};
+  int strategy{0}, cm{0};
+  bool valid{false};
+  void invalidate() {
+    valid = false;
+    request_revision = 0;
+  }
+  void publish_dispatch(int source, int mode, bool ready, uint32_t now) {
+    if (++revision == 0) ++revision;
+    request_revision = 0;
+    strategy = source;
+    cm = mode;
+    valid = ready;
+    at_ms = now;
+  }
+  bool current(int source, int mode, uint32_t now) const {
+    return valid && revision != 0 && strategy == source && cm == mode &&
+           static_cast<uint32_t>(now - at_ms) <= 30000U;
+  }
+  bool request_current(int source, int mode, uint32_t now) const {
+    return current(source, mode, now) && request_revision == revision;
+  }
+  void publish_request(int source, int mode, uint32_t now) {
+    request_revision = current(source, mode, now) ? revision : 0U;
+  }
+};
+
+inline HeatingPublication heating_publication;
+
 enum StrategyCode : int {
   STRATEGY_INACTIVE = 0,
   STRATEGY_COOLING = 1,

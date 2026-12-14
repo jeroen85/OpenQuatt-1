@@ -5,6 +5,7 @@
 #include "oq_hp_boot_resume.h"
 #include "oq_hp_boot_resume_flow.h"
 #include "oq_compressor_frequency_runtime.h"
+#include "oq_thermal_request_logic.h"
 #include "../service/tasks/oq_manual_hp_logic.h"
 
 #if defined(OQ_TOPOLOGY_DUO)
@@ -17,6 +18,7 @@ inline bool ota_hold(bool hp1) { return ota_hold_reader != nullptr && ota_hold_r
 struct Sources {
   bool permission_valid{false}, permission_on{false}, flow_fresh{false};
   float flow_lph{NAN};
+  bool supply_ready{false}, supply_unsafe{false}, stop_requested{false};
 };
 // Installed at boot, called synchronously on the main loop at every write.
 // Keep source resolution out of the Modbus guard's dependency graph.
@@ -65,13 +67,13 @@ inline Safety capture(bool hp1) {
   const bool level_allowed = frequency.frequency_allowed(hp1, 2, level);
   // ESPHome Switch::publish_state() does not set EntityBase::has_state().
   const bool enabled = id(oq_enabled).state;
-  const bool controls = enabled && !id(oq_commissioning_active) && !oq_manual_hp::owns_control() &&
+  const bool controls = enabled && !sources.stop_requested && !id(oq_commissioning_active) && !oq_manual_hp::owns_control() &&
                         id(oq_control_mode_code) != 5 && id(oq_strategy_active_code) != 1;
   const bool invalid_measurement = (raw.water_in.received && !raw.water_in.valid) ||
                                    (raw.water_out.received && !raw.water_out.valid) ||
                                    (raw.outside.received && !raw.outside.valid);
   const bool explicit_abort =
-      !oq_hp_operation::allows(hp1 ? 1U : 2U) || invalid_measurement || !id(oq_enabled).state ||
+      !oq_hp_operation::allows(hp1 ? 1U : 2U) || invalid_measurement || !controls || sources.supply_unsafe ||
       id(oq_commissioning_active) || oq_manual_hp::owns_control() || id(oq_control_mode_code) == 5 ||
       id(oq_strategy_active_code) == 1 || (service.loaded() && !service.automatic()) ||
       (permission_valid && !permission_on) || id(oq_water_temp_hard_trip_active) || id(oq_lowflow_fault_active) ||
@@ -80,11 +82,27 @@ inline Safety capture(bool hp1) {
       (raw.status_2119.fresh(now, fresh_ms) && (static_cast<uint16_t>(raw.status_2119.value) & 0x0008U) != 0U) ||
       (identity && measurements && level > 0 && !level_allowed);
   return {explicit_abort, controls && permission_valid && permission_on && identity && measurements && normal_heating &&
-                              flow_ok && level_allowed};
+                              flow_ok && level_allowed && sources.supply_ready};
 }
 
-// Called before enqueue AND dispatch, so an old queued command cannot escape
-// the acquisition window. Only the actuator can commit adoption and seed state.
+inline bool regular_request(uint32_t now) {
+  const int cm = id(oq_control_mode_code);
+  return oq_request::heating_cm_allows_hp(cm) &&
+         oq_request::heating_publication.request_current(id(oq_strategy_active_code), cm, now);
+}
+
+inline bool hold_pumps(uint32_t now) {
+  if (id(oq_lowflow_fault_active) || id(oq_water_temp_hard_trip_active)) return false;
+  const auto& manager = id(oq_incident_manager);
+  if (manager.boot_resume_pending(1U, now)) return true;
+#if OQ_TOPOLOGY_DUO
+  if (manager.boot_resume_pending(2U, now)) return true;
+#endif
+  return false;
+}
+
+// Only the actuator advances the one-shot initialization. The write guard
+// checks the same current facts but never adopts a unit or clears a queue.
 inline int update(bool hp1, bool allow_resume = false, bool inputs_ready = false) {
   const unsigned hp = hp1 ? 1U : 2U;
   if (!oq_hp_operation::initialized()) return 0;

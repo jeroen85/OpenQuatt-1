@@ -73,6 +73,10 @@ class Runtime {
     this->last_cm_code_ = cm_code;
     this->last_strategy_hp1_ = strategy_hp1;
     this->last_strategy_hp2_ = strategy_hp2;
+    if (!manual_active && !mode.cooling && mode.cm_allows_hp &&
+        oq_request::heating_publication.current(mode.strategy_code, cm_code, config.now_ms) &&
+        !oq_request::heating_publication.request_current(mode.strategy_code, cm_code, config.now_ms))
+      id(oq_heat_last_loop_ms) = 0;
     const auto cadence = oq_request::cadence_decision(config.now_ms, id(oq_heat_last_loop_ms), loop_target_ms);
     if (!cadence.due) return;
     id(oq_heat_last_loop_ms) = config.now_ms;
@@ -551,6 +555,8 @@ class Runtime {
     if (mode.curve && !mode.cooling) this->correct_curve_downshift_(frequency, requested, slewed, hp1_level, hp2_level);
     id(oq_actuator_hp1_req) = hp1_level;
     id(oq_actuator_hp2_req) = hp2_level;
+    if (!mode.cooling)
+      oq_request::heating_publication.publish_request(mode.strategy_code, id(oq_control_mode_code), config.now_ms);
     this->publish_debug_(mode, config.now_ms, raw, post_cap, cap, hp1_level, hp2_level);
   }
 

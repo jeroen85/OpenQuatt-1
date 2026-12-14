@@ -815,6 +815,25 @@ class Runtime {
                                                           current_cm_code, id(oq_cm1_until_ms), base_target)) {
             start_cm1(2);
           }
+          // Existing physical heating and circulation can satisfy preflow.
+          const auto continuing = [&](unsigned hp, int level, const auto& incident, const auto& raw) {
+            return level > 0 && oq_hp_operation::allows(hp) && incident.running_confirmed &&
+                   incident.available_for_start && !incident.must_stop &&
+                   raw.working_mode.fresh(telemetry_now_ms, 15000U) && raw.working_mode.value == 2.0f &&
+                   raw.compressor_frequency.fresh(telemetry_now_ms, 15000U) && raw.compressor_frequency.value > 0.5f;
+          };
+          bool continuing_heating = continuing(1U, hp1_lvl, hp1_incidents, oq_sources::hp1);
+#if OQ_TOPOLOGY_DUO
+          continuing_heating |= continuing(2U, hp2_lvl, hp2_incidents, oq_sources::hp2);
+#endif
+          continuing_heating = continuing_heating && heating_req && base_target == 2 && flow_ok &&
+                               std::isfinite(supply_c) && !id(oq_lowflow_fault_active) &&
+                               !id(oq_water_temp_hard_trip_active) && !cold_start_blocked &&
+                               !boiler_only_heating && !leaving_boiler_only;
+          if (continuing_heating && id(oq_cm1_next_after) == 2) {
+            id(oq_cm1_until_ms) = 0;
+            id(oq_cm1_next_after) = 0;
+          }
           // Snapshot CM1 timer state (before we touch globals)
           const bool cm1_timer_active = (id(oq_cm1_until_ms) != 0);
           const bool cm1_timer_running = cm1_timer_active && ms_window_active(id(oq_cm1_until_ms));
@@ -930,6 +949,7 @@ class Runtime {
                   available_hp_count > 0,
                   power_house_active,
                   id(oq_aux_heat_source_present).state && id(oq_boiler_assist_enabled).state,
+                   continuing_heating,
               });
               if (heating_mode.start_cm1_for_mode >= 0) {
                 start_cm1(heating_mode.start_cm1_for_mode);
@@ -968,8 +988,7 @@ class Runtime {
                                        receipts.working_mode.value == 2.0f &&
                                        receipts.compressor_frequency.fresh(receipt_now, 30000) &&
                                        receipts.compressor_frequency.value > 0.0f;
-                  return !id(oq_incident_manager).boot_protection_hold(hp, now_ms) &&
-                         oq_supervisory_state::defer_power_house_low_load_stop(
+                  return oq_supervisory_state::defer_power_house_low_load_stop(
                              low_load, p_req_w, frequency.frequency_allowed(hp == 1, 2, 1), running,
                              oq_request::min_runtime_window_active(now_ms, started_ms, minimum_runtime_ms));
                 };
@@ -1267,6 +1286,16 @@ class Runtime {
       shutdown_boiler_transport_();
     }
     id(oq_boiler_only_active) = boiler_only_active;
+    if (oq_request::heating_cm_allows_hp(desired) &&
+        !oq_request::heating_cm_allows_hp(id(oq_control_mode_code))) {
+#if OQ_TOPOLOGY_DUO
+      id(oq_dual_hp_enabled) = hp1_lvl > 0 && hp2_lvl > 0;
+      id(oq_curve_single_owner_hp) = hp1_lvl > 0 && hp2_lvl <= 0 ? 1 : hp2_lvl > 0 && hp1_lvl <= 0 ? 2 : 0;
+#endif
+      id(oq_ph_request_last_loop_ms) = 0;
+      id(oq_curve_request_last_loop_ms) = 0;
+      oq_request::heating_publication.invalidate();
+    }
     id(oq_control_mode_code) = desired;
     id(oq_incident_manager)
         .set_fallback_status(fallback_requested, desired == 4 && !boiler_only_active,
