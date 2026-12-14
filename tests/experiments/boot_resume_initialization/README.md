@@ -64,4 +64,18 @@ CXX=clang++ OPENQUATT_TEST_SANITIZERS=address,undefined python3 tests/experiment
 
 De proef specificeert HP1, HP2 en beide draaiend, afzonderlijke bevestiging, reguliere F0 voor beide spiegelgevallen en een hard low-flow-veto tussen enqueue en dispatch. De echte commando-guard blijft actief. De fixture kiest de CM2, levert de technische vrijgave, een vaste performancetabel, broninputs en de readback-token. Een nul-watt dispatcherinput is geen bewijs van een nulvraag van de echte thermostaat. De proef test geen daadwerkelijke Supervisory State-tick, volledige Power House-runtime, Heating Curve, echte Modbus-transactieprovenance, NVS of hydrauliek.
 
-De script-syntax en de bronankers zijn gecontroleerd. De volledige C++-keten moet nog worden gebouwd en uitgevoerd in een echte checkout; de lokale sandbox kan GitHub niet resolven. Behandel deze proef tot die tijd als niet gekwalificeerd. Het alternatief mag niet worden gebruikt als firmware.
+De script-syntax en bronankers zijn lokaal gecontroleerd. De volledige C++-keten is vervolgens vanuit een echte checkout op de fork gebouwd en uitgevoerd. De aparte, branchgebonden workflow gebruikt alleen leesrechten en publiceert geen firmware.
+
+| Test op commit `53788b1` | Resultaat |
+|---|---|
+| Pure policy, UBSan | PASS |
+| Ongewijzigde Power House-chain, ASan/UBSan | PASS |
+| Trial: HP1, HP2 en beide draaiend; eigen bevestiging en geen nieuwe starts | PASS |
+| Trial: normale eind-F0 voor beide spiegelgevallen; W3999=0 en W1999=0 | PASS |
+| Trial: F17 → F8 via gewone dispatch, request en actuator; R1999 bevestigd pas na werkelijke gesimuleerde write | PASS |
+| Trial: 0 W met actieve gewone minimumlooptijd → F1 | PASS |
+| Trial: hard low-flow-veto tussen enqueue en dispatch; positieve write geweigerd | PASS |
+
+[GitHub Actions-bewijs op `53788b1`](https://github.com/jeroen85/OpenQuatt-1/actions/runs/49382934193). De vorige ketenproef zonder de laatste modulatie- en min-runtimegevallen was eveneens groen ([run](https://github.com/jeroen85/OpenQuatt-1/actions/runs/49382591401)).
+
+Dit bewijst dat in de afgebakende Power House-fixture gewone dispatch, request en actuator kunnen overnemen na een eenmalige seed, zonder vaste bootniveaus of de extra 180 s-hold in de trial. Het bewijst niet dat alle voorgeschiedenis van defrost/olieretour, de werkelijke CM- en broninitialisatie, fysieke pomp, resetpaden of volledige firmware equivalent zijn. De productieboom is nog ongewijzigd. Het alternatief mag nog niet worden gebruikt als firmware.
