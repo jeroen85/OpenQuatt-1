@@ -53,7 +53,8 @@ class LowflowDefrostRuntimeTest(unittest.TestCase):
 // Active boot acquisition is executed in oq_compressor_command_runtime_test.
 namespace oq_boot_resume_runtime {
 struct Safety { bool abort=false, ready=false; };
-inline void update(bool) {}
+inline int update(bool, bool=false, bool=false) { return 0; }
+inline bool regular_request(uint32_t now) { return oq_request::heating_publication.request_current(3,2,now); }
 inline bool ota_hold(bool) { return false; }
 inline Safety capture(bool) { return {false, true}; }
 }
@@ -150,7 +151,8 @@ struct IncidentManager {
   oq_boot_resume::Policy boot[2];
   bool boot_resume_pending(int i, uint32_t now) const { return boot[i-1].pending(now); }
   uint32_t rest_ms[2]={240000,240000};
-  bool boot_protection_hold(int i, uint32_t now) const { return boot[i-1].protection_hold(now); }
+  bool boot_resume_initialized(int i, uint32_t now) const { return boot[i-1].initialized(now); }
+  void boot_resume_target(int i, uint32_t now, int level) { boot[i-1].set_target(now,level); }
   uint32_t minimum_off_remaining_ms(int i, uint32_t) const { return rest_ms[i-1]; }
   bool request_start(int, uint8_t, uint32_t) { events.push_back("start"); return true; }
   void request_stop(int i, uint32_t) {
@@ -373,151 +375,37 @@ int main() {
     assert((events==std::vector<std::string>{"clear","stop","mode0-force","level0-force"}));
     oq_lowflow_fault_active=false; events.clear();
     oq_incident_manager.hp[slot]={};
-    clock_ms+=oq_boot_resume::PROTECTION_HOLD_MS;
+    clock_ms+=oq_boot_resume::INPUT_ACQUISITION_MS;
     c.config.now_ms=clock_ms;
-    assert(a.apply_level_(hp,0,false,c)==0); // The hold expires at its real boundary.
+    assert(a.apply_level_(hp,0,false,c)==0); // No boot hold can revive a stopped unit.
     assert(!events.empty());
   }
-  using namespace oq_power_house_dispatch;
-  const DispatchTuning tuning{9000,10000,5,150,450,1930.5f,1};
-  auto capture_boot = [](DispatchInput in) {
-    const bool pending[2]={oq_incident_manager.boot[0].pending(in.now_ms),
-                           oq_incident_manager.boot[1].pending(in.now_ms)};
-    for(int slot : {0,1}) {
-      auto& hp=slot==0?in.hp1:in.hp2;
-      const auto& boot=oq_incident_manager.boot[slot];
-      hp.candidate=oq_hp_candidate::candidate_during_boot_resume(
-          hp.candidate,pending[slot],boot.level(),pending[0] || pending[1],kMaxLevel);
-      const bool held=boot.protection_hold(in.now_ms);
-      hp.stop_inhibited=pending[slot] || held;
-      hp.fixed_level=pending[slot]?boot.level():(held?applied_level(hp):0);
-    }
-    return in;
-  };
-  // Real readback precedes software adoption in either Duo direction. The
-  // economically better idle peer must never receive a stale start request.
-  for(bool hp1_running : {false,true}) {
-    reset();
+  // An initialized running unit is now an ordinary modulation candidate.
+  // Its existing applied level is seeded from readback, not a fixed optimizer input.
+  for(bool first : {true,false}) {
+    reset(); ActuatorRuntime a; Cycle c; c.frequency=f; a.allow_active_writes=true;
+    const int slot=first?0:1,peer=1-slot;
     hp1_odu_defrost.cycle.active=hp1_odu_defrost.hold=false;
     hp2_odu_defrost.cycle.active=hp2_odu_defrost.hold=false;
-    oq_incident_manager.rest_ms[0]=oq_incident_manager.rest_ms[1]=0;
-    const int slot=hp1_running?0:1, peer=1-slot;
-    auto& idle_incident=oq_incident_manager.hp[peer];
-    idle_incident.running_confirmed=false; idle_incident.stop_confirmed=true;
-    idle_incident.run_state=oq_incidents::RunState::STOPPED;
-    ActuatorRuntime a; Cycle c; c.frequency=f; a.allow_active_writes=true;
-    a.previous[0]=a.previous[1]=0; a.physical[slot]=1; a.physical[peer]=0;
     a.retained[0]=a.retained[1]={};
-    a.start_limits_[0].remaining=a.start_limits_[1].remaining=0;
-    DispatchInput in{clock_ms,2000.0f,true,true,true,{},{},nullptr,nullptr};
-    in.hp1.candidate.available_for_start=in.hp2.candidate.available_for_start=true;
-    auto& running=hp1_running?in.hp1:in.hp2;
-    auto& idle=hp1_running?in.hp2:in.hp1;
-    running.levels[1]={true,true,true,2500,400,30};
-    idle.levels[1]={true,true,true,2000,200,30};
-    const auto unobserved=decide_dispatch(in,tuning,{});
-    assert(unobserved.output_valid && unobserved.owner_hp==peer+1);
+    a.previous[slot]=a.physical[slot]=17; a.previous[peer]=a.physical[peer]=0;
     auto& boot=oq_incident_manager.boot[slot];
     boot.begin(true,clock_ms-1000);
-    boot.observe(3999,2,clock_ms); boot.observe(1999,1,clock_ms);
-    boot.observe(2099,2,clock_ms); boot.observe(2103,30,clock_ms);
-    assert(boot.pending(clock_ms) && a.previous[slot]==0);
-    const auto captured=capture_boot(in);
-    assert(!captured.hp1.candidate.available_for_start && !captured.hp2.candidate.available_for_start);
-    const auto requested=decide_dispatch(captured,tuning,{});
-    assert(requested.output_valid && requested.owner_hp==slot+1);
-    assert((hp1_running?requested.hp2_level:requested.hp1_level)==0);
-    const int adopted=boot.update(clock_ms,false,true,true,true);
-    assert(adopted==1); a.previous[slot]=adopted;
-    a.previous[0]=a.apply_level_(true,requested.hp1_level,false,c);
-    a.previous[1]=a.apply_level_(false,requested.hp2_level,false,c);
-    assert(a.previous[slot]==1 && a.previous[peer]==0);
-    assert(a.physical[slot]==1 && a.physical[peer]==0);
-    assert(std::find(events.begin(),events.end(),"start")==events.end());
-    // A hard incident overrides both the fixed level and stop inhibition.
-    running.candidate.previous_applied_level=1; running.candidate.must_stop=true;
-    oq_incident_manager.hp[slot].must_stop=true; events.clear();
-    const auto stopped=decide_dispatch(capture_boot(in),tuning,{});
-    assert(stopped.output_valid && stopped.owner_hp==peer+1);
-    assert(a.apply_level_(hp1_running,hp1_running?stopped.hp1_level:stopped.hp2_level,false,c)==0 &&
-           a.physical[slot]==0);
-    assert(a.apply_level_(!hp1_running,hp1_running?stopped.hp2_level:stopped.hp1_level,false,c)==1 &&
-           a.physical[peer]==1);
-    assert(std::count(events.begin(),events.end(),"start")==1);
+    boot.observe(3999,2,clock_ms); boot.observe(1999,17,clock_ms);
+    boot.observe(2099,2,clock_ms); boot.observe(2103,40,clock_ms);
+    assert(boot.update(clock_ms,false,true,false,true)==17);
+    oq_request::heating_publication.invalidate();
+    assert(a.apply_level_(first,8,false,c)==17);
+    oq_request::heating_publication.publish_dispatch(3,2,true,clock_ms);
+    oq_request::heating_publication.publish_request(3,2,clock_ms);
+    assert(a.apply_level_(first,8,false,c)==8);
+    assert(boot.allows_target(clock_ms,1999,8));
+    assert(a.physical[slot]==8 && a.physical[peer]==0);
+    oq_lowflow_fault_active=true;
+    assert(a.apply_level_(first,8,false,c)==0);
+    assert(boot.stop_required(clock_ms));
+    assert(a.physical[slot]==0);
   }
-  // An unknown pending level blocks idle starts until abort or acquisition
-  // expiry releases the one-shot policy; neither path leaves a topology lock.
-  for(bool hp1_running : {false,true}) for(bool abort : {false,true}) {
-    reset();
-    const int slot=hp1_running?0:1, peer=1-slot;
-    auto& boot=oq_incident_manager.boot[slot]; boot.begin(true,clock_ms);
-    DispatchInput in{clock_ms,2000.0f,true,true,true,{},{},nullptr,nullptr};
-    in.hp1.candidate.available_for_start=in.hp2.candidate.available_for_start=true;
-    (hp1_running?in.hp1:in.hp2).levels[1]={true,true,true,2500,400,30};
-    (hp1_running?in.hp2:in.hp1).levels[1]={true,true,true,2000,200,30};
-    assert(boot.level()==0 && boot.pending(clock_ms));
-    const auto unknown=decide_dispatch(capture_boot(in),tuning,{});
-    assert(unknown.hp1_level==0 && unknown.hp2_level==0);
-    if(abort) assert(boot.update(clock_ms,true,true,true,true)==0);
-    else clock_ms+=oq_boot_resume::INPUT_ACQUISITION_MS;
-    assert(!boot.pending(clock_ms) && boot.stop_required(clock_ms));
-    in.now_ms=clock_ms;
-    const auto released=decide_dispatch(capture_boot(in),tuning,{});
-    assert(released.output_valid && released.owner_hp==peer+1);
-    hp1_odu_defrost.cycle.active=hp1_odu_defrost.hold=false;
-    hp2_odu_defrost.cycle.active=hp2_odu_defrost.hold=false;
-    oq_incident_manager.rest_ms[0]=oq_incident_manager.rest_ms[1]=0;
-    ActuatorRuntime a; Cycle c; c.frequency=f; c.config.now_ms=clock_ms;
-    a.allow_active_writes=true; a.previous[0]=a.previous[1]=0;
-    a.physical[0]=a.physical[1]=0; a.retained[0]=a.retained[1]={};
-    a.start_limits_[0].remaining=a.start_limits_[1].remaining=0;
-    assert(a.apply_level_(!hp1_running,hp1_running?released.hp2_level:released.hp1_level,false,c)==1 &&
-           a.physical[peer]==1);
-    assert(std::count(events.begin(),events.end(),"start")==1);
-  }
-  // The optimizer must score the boot-held F1 that the actuator will apply,
-  // allowing the idle HP to supply the 2000 W missing from the held owner.
-  reset();
-  hp1_odu_defrost.cycle.active=hp1_odu_defrost.hold=false;
-  hp2_odu_defrost.cycle.active=hp2_odu_defrost.hold=false;
-  oq_incident_manager.rest_ms[0]=oq_incident_manager.rest_ms[1]=0;
-  oq_incident_manager.hp[0].running_confirmed=false;
-  oq_incident_manager.hp[0].stop_confirmed=true;
-  oq_incident_manager.hp[0].run_state=oq_incidents::RunState::STOPPED;
-  auto& boot=oq_incident_manager.boot[1]; boot.begin(true,clock_ms-1000);
-  boot.observe(3999,2,clock_ms); boot.observe(1999,1,clock_ms);
-  boot.observe(2099,2,clock_ms); boot.observe(2103,30,clock_ms);
-  assert(boot.update(clock_ms,false,true,true,true)==1);
-  DispatchInput in{clock_ms,4500.0f,true,true,true,{},{},nullptr,nullptr};
-  in.hp1.candidate.available_for_start=in.hp2.candidate.available_for_start=true;
-  in.hp2.candidate.previous_applied_level=1; in.hp2.stop_inhibited=true;
-  in.hp1.levels[1]={true,true,true,2000,200,30};
-  in.hp2.levels[1]={true,true,true,2500,400,30};
-  in.hp2.levels[2]={true,true,true,4500,600,40};
-  const auto fictitious=decide_dispatch(in,tuning,{});
-  assert(fictitious.hp1_level==0 && fictitious.hp2_level==2 && fictitious.expected_w==4500);
-  const auto held=capture_boot(in);
-  assert(held.hp2.fixed_level==1);
-  const auto feasible=decide_dispatch(held,tuning,{});
-  assert(feasible.output_valid && feasible.hp1_level==1 && feasible.hp2_level==1 && feasible.expected_w==4500);
-  ActuatorRuntime a; Cycle c; c.frequency=f; a.allow_active_writes=true;
-  a.previous[0]=a.physical[0]=0; a.previous[1]=a.physical[1]=1;
-  a.retained[0]=a.retained[1]={};
-  a.start_limits_[0].remaining=a.start_limits_[1].remaining=0;
-  a.previous[0]=a.apply_level_(true,feasible.hp1_level,false,c);
-  a.previous[1]=a.apply_level_(false,feasible.hp2_level,false,c);
-  assert(a.previous[0]==1 && a.previous[1]==1 && a.physical[0]==1 && a.physical[1]==1);
-  assert(in.hp1.levels[a.previous[0]].thermal_w+in.hp2.levels[a.previous[1]].thermal_w==feasible.expected_w);
-  assert(std::count(events.begin(),events.end(),"start")==1);
-  clock_ms+=oq_boot_resume::PROTECTION_HOLD_MS; c.config.now_ms=clock_ms;
-  in.now_ms=clock_ms; in.requested_w=6500; in.hp1.candidate.previous_applied_level=1;
-  const auto expired=capture_boot(in); assert(expired.hp2.fixed_level==0);
-  const auto modulated=decide_dispatch(expired,tuning,{});
-  assert(modulated.output_valid && modulated.hp1_level==1 && modulated.hp2_level==2 && modulated.expected_w==6500);
-  events.clear();
-  assert(a.apply_level_(true,modulated.hp1_level,false,c)==1);
-  assert(a.apply_level_(false,modulated.hp2_level,false,c)==2 && a.physical[1]==2);
-  assert(std::find(events.begin(),events.end(),"start")==events.end());
   // Exercise the actuator between publishing a Duo request and the next dispatch tick.
   for(bool is_hp1 : {false,true}) for(bool valve : {false,true}) {
     reset(); oq_request_strategy_code=oq_request::STRATEGY_CURVE;

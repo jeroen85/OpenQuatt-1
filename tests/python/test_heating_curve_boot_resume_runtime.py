@@ -98,7 +98,7 @@ float oq_P_hp_cap_w=0, oq_P_deficit_w=0, oq_curve_demand_continuous=5;
 float oq_dual_hp_enable_hold_elapsed_accum_min=0, oq_dual_hp_disable_hold_elapsed_accum_min=0;
 float oq_dual_hp_emergency_hold_elapsed_accum_min=0;
 uint32_t oq_curve_request_last_loop_ms=0, oq_ph_request_last_loop_ms=555;
-uint32_t oq_duo_request_hold_until_ms=0;
+uint32_t oq_duo_request_hold_until_ms=0, oq_heat_last_loop_ms=0;
 int oq_curve_request_total_level=0, oq_curve_request_owner_hp=0;
 int oq_curve_dispatch_hp1_level=0, oq_curve_dispatch_hp2_level=0, oq_curve_capacity_mode_code=0;
 Sensor oq_supply_target_temp{40}, oq_system_supply_temp{39}, outside_temp_selected{5};
@@ -117,7 +117,14 @@ struct IncidentManager {
   Incident hp[2];
   oq_boot_resume::Policy boot[2];
   Incident get_outputs(unsigned unit) const {
-    assert(OQ_TOPOLOGY_DUO || unit==1); return hp[unit-1];
+    assert(OQ_TOPOLOGY_DUO || unit==1);
+    auto output=hp[unit-1];
+    if(boot[unit-1].stop_required(clock_ms)) {
+      output.must_stop=true; output.available_for_start=false;
+    }
+    if(!output.running_confirmed && (boot[0].pending(clock_ms) || boot[1].pending(clock_ms)))
+      output.available_for_start=false;
+    return output;
   }
   bool boot_resume_pending(unsigned unit,uint32_t now) const {
     assert(OQ_TOPOLOGY_DUO || unit==1); return boot[unit-1].pending(now);
@@ -125,7 +132,8 @@ struct IncidentManager {
   int boot_resume_level(unsigned unit) const {
     assert(OQ_TOPOLOGY_DUO || unit==1); return boot[unit-1].level();
   }
-  bool boot_protection_hold(unsigned unit,uint32_t now) const { return boot[unit-1].protection_hold(now); }
+  bool boot_resume_initialized(unsigned unit,uint32_t now) const { return boot[unit-1].initialized(now); }
+  void boot_resume_target(unsigned unit,uint32_t now,int level) { boot[unit-1].set_target(now,level); }
   int update_boot_resume(unsigned unit,bool abort,bool safety,bool inputs,bool adopt,uint32_t now) {
     return boot[unit-1].update(now,abort || hp[unit-1].must_stop,safety,inputs,
                                adopt && hp[unit-1].available_for_start);
@@ -139,6 +147,7 @@ namespace oq_boot_resume_runtime {
 struct Safety { bool abort=false, ready=true; } safety[2];
 inline bool ota_hold(bool) { return false; }
 inline Safety capture(bool hp1) { return safety[hp1?0:1]; }
+inline bool regular_request(uint32_t now) { return oq_request::heating_publication.request_current(2,oq_control_mode_code,now); }
 // BOOT_UPDATE
 }
 namespace oq_frequency_runtime {
@@ -189,6 +198,7 @@ struct DispatchConfig { uint32_t loop_ms=60000,minimum_off_ms=240000; int demand
 struct CurveRuntime {
   // CURVE_FIELDS
   uint8_t dispatch_stop_reason_=0;
+  bool demand_valid_=true;
   oq_curve::ControlProfileTuning tuning_() const { return {}; }
   float effective_supply_target(float value) const { return value; }
   // CURVE_METHODS
@@ -256,6 +266,9 @@ struct ActuatorRuntime {
   // ACTUATOR_METHODS
 };
 void seed_boot(int slot,uint32_t started_ms) {
+  auto& incident=oq_incident_manager.hp[slot];
+  incident.running_confirmed=true; incident.stop_confirmed=false;
+  incident.run_state=oq_incidents::RunState::RUNNING;
   auto& boot=oq_incident_manager.boot[slot]; boot.begin(true,started_ms);
   for(const auto& [address,value]:std::array<std::pair<uint16_t,float>,4>{{{3999,2},{1999,1},{2099,2},{2103,20}}})
     boot.observe(address,value,clock_ms);
@@ -287,6 +300,7 @@ void reset(bool hp1_running) {
   missing_model_mask=forbidden_frequency_mask=0;
   coupled_model=false;
   oq_boot_resume_runtime::safety[0]=oq_boot_resume_runtime::safety[1]={};
+  oq_request::heating_publication = {};
   physical[hp1_running?0:1]=1;
   seed_boot(hp1_running?0:1,clock_ms-1000);
 }
@@ -295,6 +309,7 @@ void actuator_tick(ActuatorRuntime& actuator) {
 #if OQ_TOPOLOGY_DUO
   actuator.resume_boot_cycle_(false,true,clock_ms);
 #endif
+  oq_request::heating_publication.publish_request(2,oq_control_mode_code,clock_ms);
   Cycle cycle;
   hp1_last_applied_level=actuator.apply_level_(true,oq_curve_dispatch_hp1_level,false,cycle);
 #if OQ_TOPOLOGY_DUO
@@ -345,98 +360,58 @@ int main() {
     if(!OQ_TOPOLOGY_DUO && !running_hp1) continue;
     const int slot=running_hp1?0:1,peer=1-slot;
     reset(running_hp1); CurveRuntime curve; ActuatorRuntime actuator;
-    // A dispatch calculated before software adoption must target the observed
-    // owner. Otherwise this very actuator tick adopts it AND starts its peer.
+    auto& boot=oq_incident_manager.boot[slot];
+    // Before initialization, an ordinary dispatch cannot invent the observed level.
     curve.dispatch_tick({});
-    assert((running_hp1?hp1_last_applied_level:0)==0);
+    assert(oq_curve_dispatch_hp1_level==0 && oq_curve_dispatch_hp2_level==0);
     actuator.resume_boot_cycle_(running_hp1,false,clock_ms);
-    assert(oq_incident_manager.boot[slot].pending(clock_ms));
+    assert(boot.initialized(clock_ms));
+    assert(!oq_boot_resume_runtime::regular_request(clock_ms));
     Cycle pending_cycle;
-    assert(actuator.apply_level_(running_hp1,running_hp1?oq_curve_dispatch_hp1_level:oq_curve_dispatch_hp2_level,
-                                 false,pending_cycle)==0);
+    assert(actuator.apply_level_(running_hp1,0,false,pending_cycle)==1);
     assert(physical[slot]==1 && physical[peer]==0 && starts[0]==0 && starts[1]==0);
-    oq_incident_manager.hp[slot].available_for_start=false;
-    actuator.resume_boot_cycle_(running_hp1,true,clock_ms);
-    assert(oq_incident_manager.boot[slot].pending(clock_ms));
-    oq_incident_manager.hp[slot].available_for_start=true;
-    actuator_tick(actuator);
-    assert(physical[slot]==1 && physical[peer]==0 && starts[0]==0 && starts[1]==0);
-    assert((running_hp1?oq_curve_dispatch_hp1_level:oq_curve_dispatch_hp2_level)==1);
-    assert((running_hp1?oq_curve_dispatch_hp2_level:oq_curve_dispatch_hp1_level)==0);
     assert(oq_curve_request_last_loop_ms==0 && oq_ph_request_last_loop_ms==0);
-    // Adoption must invalidate cadence even without a candidate-availability
-    // change. The next strategy tick can use fresh demand immediately.
     ++clock_ms;
     curve.dispatch_tick({});
-    assert(oq_curve_request_last_loop_ms==clock_ms);
     assert((running_hp1?oq_curve_dispatch_hp1_level:oq_curve_dispatch_hp2_level)==1);
     actuator_tick(actuator);
-    assert(physical[slot]==1); // A valid three-minute boot protection still wins.
-    clock_ms+=oq_boot_resume::PROTECTION_HOLD_MS;
-    oq_demand_raw=20; oq_curve_demand_continuous=20;
-    curve.dispatch_tick({}); actuator_tick(actuator);
-    assert(physical[slot]==2 && physical[peer]==0 && starts[0]==0 && starts[1]==0);
-    // Independent safety always stops an owner, before or after adoption.
-    for(bool adopted:{false,true}) {
-      reset(running_hp1); curve={}; actuator={}; curve.dispatch_tick({});
-      if(adopted) actuator_tick(actuator);
+    assert(physical[slot]==1 && physical[peer]==0 && boot.pending(clock_ms));
+    // The target may be confirmed only by later register reads.
+    boot.dispatched(3999,1,false); boot.observe(3999,2,clock_ms);
+    boot.dispatched(1999,1,false); boot.observe(1999,1,clock_ms);
+    actuator_tick(actuator);
+    assert(!boot.pending(clock_ms) && physical[slot]==1);
+    assert(starts[0]==0 && starts[1]==0);
+    // Safety always stops the existing owner, whether before or after initialization.
+    for(bool initialized:{false,true}) {
+      reset(running_hp1); curve={}; actuator={};
+      if(initialized) actuator.resume_boot_cycle_(running_hp1,false,clock_ms);
       oq_boot_resume_runtime::safety[slot].abort=true;
       oq_incident_manager.hp[slot].must_stop=true;
       actuator_tick(actuator);
-      assert(physical[slot]==0 && physical[peer]==0 && starts[0]==0 && starts[1]==0);
-      if(!adopted) assert(oq_incident_manager.boot[slot].stop_required(clock_ms));
+      assert(physical[slot]==0 && physical[peer]==0);
+      assert(oq_incident_manager.boot[slot].stop_required(clock_ms));
     }
-    // Once abort/expiry ends acquisition, an available peer must be allowed
-    // to serve ordinary demand; the temporary start veto leaves no lock.
     for(bool abort:{true,false}) {
       reset(running_hp1); curve={}; actuator={};
-      auto& boot=oq_incident_manager.boot[slot];
-      boot={}; boot.begin(true,clock_ms); // The requested level is still unknown.
+      auto& unknown=oq_incident_manager.boot[slot]; unknown.begin(true,clock_ms);
       curve.dispatch_tick({});
       assert(oq_curve_dispatch_hp1_level==0 && oq_curve_dispatch_hp2_level==0);
       actuator_tick(actuator);
-      assert(physical[slot]==1 && physical[peer]==0 && starts[0]==0 && starts[1]==0);
-      if(abort) boot.update(clock_ms,true,true,true,true);
+      assert(physical[slot]==1 && physical[peer]==0);
+      if(abort) unknown.update(clock_ms,true,true,true,true);
       else clock_ms+=oq_boot_resume::INPUT_ACQUISITION_MS;
       oq_incident_manager.hp[slot].must_stop=true;
       ++clock_ms; curve.dispatch_tick({}); actuator_tick(actuator);
       assert(physical[slot]==0);
-#if OQ_TOPOLOGY_DUO
-      assert(physical[peer]>0 && starts[peer]==1);
-#else
-      assert(physical[peer]==0 && starts[peer]==0);
-#endif
     }
-    // A forecast for F2 is not a forecast for the boot-held F1. Missing only
-    // that current level must preserve existing capacity without a peer start.
-    reset(running_hp1); curve={}; actuator={}; actuator_tick(actuator);
-    missing_model_mask=1U<<slot;
-    curve.dispatch_tick({}); actuator_tick(actuator);
-    assert((running_hp1?oq_curve_dispatch_hp1_level:oq_curve_dispatch_hp2_level)==1);
-    assert((running_hp1?oq_curve_dispatch_hp2_level:oq_curve_dispatch_hp1_level)==0);
-    assert(physical[slot]==1 && physical[peer]==0 && starts[0]==0 && starts[1]==0);
-    // A forbidden frequency is different: the missing-model fallback must
-    // not authorize it, and the actuator's live boot safety must stop it.
+    // A frequency forbidden after initialization must not pass the actuator.
+    reset(running_hp1); curve={}; actuator={};
+    actuator.resume_boot_cycle_(running_hp1,true,clock_ms);
     forbidden_frequency_mask=1U<<slot;
     oq_boot_resume_runtime::safety[slot]={true,false};
-    clock_ms+=60000; curve.dispatch_tick({}); actuator_tick(actuator);
-    assert((running_hp1?oq_curve_dispatch_hp1_level:oq_curve_dispatch_hp2_level)==0 && physical[slot]==0);
-#if OQ_TOPOLOGY_DUO
-    assert(physical[peer]>0 && starts[slot]==0 && starts[peer]==1); // Genuine replacement capacity is allowed.
-#else
-    assert(physical[peer]==0 && starts[peer]==0);
-#endif
-#if OQ_TOPOLOGY_DUO
-    // Genuine extra demand after adoption is scored at the executable F1.
-    // A fictitious F2 must not hide missing capacity, and the idle peer can
-    // satisfy it through the normal Duo hold/availability gates.
-    reset(running_hp1); curve={}; actuator={}; actuator_tick(actuator);
-    oq_demand_raw=20; oq_curve_demand_continuous=20;
     curve.dispatch_tick({}); actuator_tick(actuator);
-    clock_ms+=60000; curve.dispatch_tick({}); actuator_tick(actuator);
-    assert(physical[slot]==1 && physical[peer]>0 && starts[slot]==0 && starts[peer]==1);
-    assert(oq_curve_capacity_mode_code==2 && physical[0]+physical[1]==2);
-#endif
+    assert(physical[slot]==0 && starts[slot]==0);
   }
 #if OQ_TOPOLOGY_DUO
   // A stale actuator request must not start the idle peer before dispatch processes a defrost.
@@ -469,71 +444,21 @@ int main() {
     const int first=hp1_first?0:1,second=1-first;
     physical[second]=1;
     seed_boot(second,clock_ms-1000);
-    curve.dispatch_tick({});
-    assert(oq_curve_dispatch_hp1_level==1 && oq_curve_dispatch_hp2_level==1 && oq_curve_capacity_mode_code==2);
     actuator.resume_boot_cycle_(hp1_first,true,clock_ms);
-    const auto first_adoption_ms=clock_ms;
     ++clock_ms; actuator.resume_boot_cycle_(!hp1_first,true,clock_ms);
-    actuator_tick(actuator); curve.dispatch_tick({});
-    assert(physical[0]==1 && physical[1]==1 && starts[0]==0 && starts[1]==0);
-    assert(oq_curve_dispatch_hp1_level==1 && oq_curve_dispatch_hp2_level==1 && oq_curve_capacity_mode_code==2);
-    // Demand removal still wins in the request; protection remains an actuator
-    // responsibility. Restoring demand observes the same existing topology.
-    oq_curve_heat_request_active=false; oq_demand_raw=0; oq_curve_demand_continuous=0;
-    curve.dispatch_tick({});
-    assert(oq_curve_dispatch_hp1_level==0 && oq_curve_dispatch_hp2_level==0 && oq_curve_capacity_mode_code==0);
-    oq_curve_heat_request_active=true; oq_demand_raw=5; oq_curve_demand_continuous=5;
-    curve.dispatch_tick({});
-    assert(oq_curve_dispatch_hp1_level==1 && oq_curve_dispatch_hp2_level==1 && oq_curve_capacity_mode_code==2);
-    // The runtime lead is now the first expired owner. The still-protected HP
-    // must remain the Single owner rather than forcing an impossible request.
-    hp1_minutes=hp1_first?0:100; hp2_minutes=hp1_first?100:0;
-    clock_ms=first_adoption_ms+oq_boot_resume::PROTECTION_HOLD_MS;
+    oq_demand_raw=20; oq_curve_demand_continuous=20;
     curve.dispatch_tick({}); actuator_tick(actuator);
-    assert(physical[first]==0 && physical[second]==1 && starts[0]==0 && starts[1]==0);
-    assert(oq_curve_request_owner_hp==second+1 && oq_curve_capacity_mode_code==1);
-    clock_ms+=60000; curve.dispatch_tick({}); actuator_tick(actuator);
-    assert(physical[first]==0 && physical[second]==1 && starts[0]==0 && starts[1]==0);
-  }
-  for(bool forbidden_hp1:{true,false}) {
-    reset(true); CurveRuntime curve; ActuatorRuntime actuator;
-    physical[1]=1; seed_boot(1,clock_ms-1000);
-    actuator_tick(actuator); curve.dispatch_tick({});
-    assert(oq_curve_dispatch_hp1_level==1 && oq_curve_dispatch_hp2_level==1);
-    const int forbidden=forbidden_hp1?0:1,healthy=1-forbidden;
-    forbidden_frequency_mask=1U<<forbidden;
-    oq_incident_manager.hp[forbidden].link_state=Incident::Link::SUSPECT;
-    oq_boot_resume_runtime::safety[forbidden]={true,false};
-    // This also tests urgent recalculation: one millisecond is below cadence.
-    ++clock_ms; curve.dispatch_tick({}); actuator_tick(actuator);
-    assert((forbidden_hp1?oq_curve_dispatch_hp1_level:oq_curve_dispatch_hp2_level)==0);
-    assert((forbidden_hp1?oq_curve_dispatch_hp2_level:oq_curve_dispatch_hp1_level)==1);
-    assert(physical[forbidden]==0 && physical[healthy]==1 && starts[0]==0 && starts[1]==0);
-    assert(oq_curve_capacity_mode_code==1 && oq_curve_request_owner_hp==healthy+1);
-  }
-  // Only downstream HP2 can have an invalid standalone F1 while the physical
-  // F1/F1 pair is valid. Once HP1's hold expires, HP2 still needs that existing
-  // upstream heat; the missing Single must not collapse the request to 0/0.
-  {
-    reset(true); CurveRuntime curve; ActuatorRuntime actuator;
-    physical[1]=1; seed_boot(1,clock_ms-1000);
-    actuator.resume_boot_cycle_(true,true,clock_ms);
-    const auto first_adoption_ms=clock_ms;
-    ++clock_ms; actuator.resume_boot_cycle_(false,true,clock_ms);
+    assert(physical[0]>0 && physical[1]>0 && starts[0]==0 && starts[1]==0);
+    // Independent readback confirmation must not release the second unit.
+    auto& boot=oq_incident_manager.boot[first];
+    boot.dispatched(3999,1,false); boot.observe(3999,2,clock_ms);
+    boot.dispatched(1999,1,false); boot.observe(1999,physical[first],clock_ms);
     actuator_tick(actuator);
-    coupled_model=true; missing_model_mask=2;
-    clock_ms=first_adoption_ms+oq_boot_resume::PROTECTION_HOLD_MS;
-    curve.dispatch_tick({}); actuator_tick(actuator);
-    assert(oq_curve_dispatch_hp1_level==1 && oq_curve_dispatch_hp2_level==1 && oq_curve_capacity_mode_code==2);
-    assert(physical[0]==1 && physical[1]==1 && starts[0]==0 && starts[1]==0);
-    // If the upstream command becomes forbidden, its old valid pair can no
-    // longer mask the healthy downstream hold's standalone missing model.
-    forbidden_frequency_mask=1; oq_boot_resume_runtime::safety[0]={true,false};
-    oq_incident_manager.hp[0].must_stop=true;
-    // HP2 remains in its hold for this recalculation.
-    oq_curve_request_last_loop_ms=0; curve.dispatch_tick({}); actuator_tick(actuator);
-    assert(oq_curve_dispatch_hp1_level==0 && oq_curve_dispatch_hp2_level==1);
-    assert(physical[0]==0 && physical[1]==1 && starts[0]==0 && starts[1]==0);
+    assert(!boot.pending(clock_ms) && oq_incident_manager.boot[second].pending(clock_ms));
+    oq_boot_resume_runtime::safety[second]={true,false};
+    oq_incident_manager.hp[second].must_stop=true;
+    actuator_tick(actuator);
+    assert(physical[second]==0);
   }
 #endif
   puts("PASS production curve boot acquisition/adoption and actuator lifecycle");
