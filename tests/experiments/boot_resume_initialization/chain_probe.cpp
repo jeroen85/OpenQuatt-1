@@ -153,6 +153,49 @@ void ordinary_zero_request() {
   }
 }
 
+void ordinary_modulation_and_readback() {
+  for (unsigned mask : {1U, 2U}) {
+    reset();
+    Trial t(mask);
+    ++test_now_ms;
+    t.request(3000.0f, 1);
+    const unsigned slot = mask == 1 ? 0 : 1;
+    auto d = t.step(slot);
+    assert(d.action == Action::APPLY && d.level == 8);
+    t.apply(slot, d);
+    assert(t.control.bus.pumps[slot].level == kHouseLevel);
+    t.confirm(slot, d.target);  // Simulated read before dispatch still sees F17.
+    assert(t.step(slot).action == Action::APPLY);
+    t.control.bus.deliver();
+    const std::vector<ModbusFrame> expected{{slot == 0, 1999, 8}};
+    assert(t.control.bus.sent == expected);
+    assert(t.control.bus.pumps[slot].level == 8);
+    assert(t.step(slot).action == Action::APPLY);  // Write is not confirmation.
+    t.confirm(slot, d.target);
+    assert(t.step(slot).action == Action::NORMAL);
+    assert((oq_incident_manager.starts == std::array<unsigned, 2>{0, 0}));
+  }
+}
+
+void ordinary_minimum_runtime() {
+  for (unsigned mask : {1U, 2U}) {
+    reset();
+    Trial t(mask);
+    oq_min_runtime_min.state = 300.0f;
+    ++test_now_ms;
+    t.request(0.0f, 1);
+    const unsigned slot = mask == 1 ? 0 : 1;
+    auto d = t.step(slot);
+    assert(d.action == Action::APPLY && d.level == 1);  // Ordinary min-run, not a boot hold.
+    t.apply(slot, d);
+    t.control.bus.deliver();
+    const std::vector<ModbusFrame> expected{{slot == 0, 1999, 1}};
+    assert(t.control.bus.sent == expected);
+    t.confirm(slot, d.target);
+    assert(t.step(slot).action == Action::NORMAL);
+  }
+}
+
 void stop_overrides_queued_positive() {
   reset();
   Trial t(1);
@@ -180,6 +223,8 @@ void stop_overrides_queued_positive() {
 int main() {
   ordinary_positive_request();
   ordinary_zero_request();
+  ordinary_modulation_and_readback();
+  ordinary_minimum_runtime();
   stop_overrides_queued_positive();
   std::puts("PASS: initialization -> ordinary Power House request -> actuator -> simulated Modbus");
 }

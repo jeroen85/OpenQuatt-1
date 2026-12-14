@@ -44,6 +44,7 @@ def generate_trial(build):
       service.cycle.observe_bit(0, test_now_ms);
       pump.candidate = oq_hp_candidate::candidate_state(incident, previous, oq_hp_operation::allows(hp));
       pump.candidate.minimum_off_ready = !oq_incident_manager.startup_inhibited(hp);
+      pump.levels[8] = {true, true, true, 3000.0f, 900.0f, 52};
       pump.levels[kHouseLevel] = {true, true, true, kSingleHeatW, 1800.0f, kHouseFrequencyHz};
     }
 ''' + fixture[end:]
