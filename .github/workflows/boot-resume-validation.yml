@@ -63,3 +63,42 @@ jobs:
         run: |
           esphome compile --only-generate configs/heatpump_controller_q/single.yaml
           esphome compile --only-generate configs/heatpump_controller_q/duo.yaml
+
+  firmware-build:
+    needs: [host, firmware-config]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        topology: [single, duo]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.node-version'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build:web
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: .github/requirements-esphome.txt
+      - run: python3 -m pip install -r .github/requirements-esphome.txt
+      - name: Resolve native ESP-IDF toolchain version
+        id: idf_version
+        run: |
+          IDF_VERSION="$(python -c 'from esphome.components.esp32 import ESP_IDF_FRAMEWORK_VERSION_LOOKUP as versions; print(versions["recommended"])')"
+          echo "version=${IDF_VERSION}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/esphome/idf
+          key: ${{ runner.os }}-${{ runner.arch }}-esphome-idf-${{ steps.idf_version.outputs.version }}
+      - name: Compile real firmware (no artifact publication)
+        env:
+          TOPOLOGY: ${{ matrix.topology }}
+          ESPHOME_ESP_IDF_PREFIX: /home/runner/.cache/esphome/idf
+        run: |
+          target="configs/heatpump_controller_q/${TOPOLOGY}.yaml"
+          esphome -s build_source_repository "$GITHUB_REPOSITORY" -s build_source_commit "$GITHUB_SHA" -s build_target "$target" compile "$target"
