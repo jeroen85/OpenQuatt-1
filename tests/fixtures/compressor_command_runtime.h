@@ -57,6 +57,7 @@ struct FakeIncidentManager {
   std::array<bool, 2> inhibited{};
   std::array<oq_boot_resume::Policy, 2> boot{};
   bool boot_resume_pending(unsigned hp, uint32_t now) const { return boot[hp - 1].pending(now); }
+  bool boot_resume_live(unsigned hp) const { return boot[hp - 1].live(); }
   bool boot_resume_initialized(unsigned hp, uint32_t now) const { return boot[hp - 1].initialized(now); }
   void boot_resume_target(unsigned hp, uint32_t now, int level) { boot[hp - 1].set_target(now, level); }
   bool boot_resume_allows_target(unsigned hp, uint32_t now, uint16_t address, int value) const {
@@ -66,8 +67,8 @@ struct FakeIncidentManager {
     boot[hp - 1].dispatched(start, count, write);
   }
   int boot_resume_level(unsigned hp) const { return boot[hp - 1].level(); }
-  int update_boot_resume(unsigned hp, bool abort, bool safety, bool inputs, bool adopt, uint32_t now) {
-    const auto seed = boot[hp - 1].update(now, abort || get_outputs(hp).must_stop, safety, inputs, adopt);
+  int update_boot_resume(unsigned hp, bool abort, bool safety, bool inputs, bool adopt, uint32_t now, bool waiting_ot=false) {
+    const auto seed = boot[hp - 1].update(now, abort || get_outputs(hp).must_stop, safety, inputs, adopt, waiting_ot);
     if (seed) inhibited[hp - 1] = false;
     if (boot[hp - 1].stop_required(now)) inhibited[hp - 1] = true;
     return seed;

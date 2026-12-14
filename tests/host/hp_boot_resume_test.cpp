@@ -52,7 +52,28 @@ static void bootstrap_safety_precedes_existing_link_release() {
   assert(interrupted.stop_required(130000));
 }
 
+static void live_wait_for_ot_has_absolute_limit() {
+  Policy live;
+  live.begin(true, 0, true);
+  observe_running(live, 1000);
+  assert(live.update(1000, false, true, false, true, true) == 7);
+  assert(live.pending(120000));
+  observe_running(live, 120000);
+  live.set_target(120000, 7);
+  assert(live.update(120001, false, true, false, true, true) == 0);
+  assert(!live.allows_target(120001, 1999, 7));
+  assert(live.pending(299999));
+  assert(live.stop_required(300000));
+
+  Policy planned;
+  planned.begin(true, 0);
+  observe_running(planned, 1000);
+  planned.update(1000, false, true, false, true, true);
+  assert(planned.stop_required(120000));
+}
+
 int main() {
+  live_wait_for_ot_has_absolute_limit();
   bootstrap_safety_precedes_existing_link_release();
   Policy cold;
   cold.begin(false, 0);

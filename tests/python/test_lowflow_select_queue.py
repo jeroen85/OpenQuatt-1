@@ -314,8 +314,8 @@ int main() {
     for (int request : {which==0?2:8,0}) {
       bootSelect.control(static_cast<size_t>(request));
       require(boot.pending(test_now_ms),"BOOT_OWNERSHIP_LOST",hp,address,"boot-pending");
-      require(bootSelect.queue.empty(),"BOOT_REJECTION_BECAME_ZERO_WRITE",hp,address,"boot-pending");
-      require(!dispatch_allowed(hp,address,0),"BOOT_ZERO_DISPATCH_ALLOWED",hp,address,"boot-pending");
+      require(bootSelect.queue.size()==1 && bootSelect.queue[0].value==0,"BOOT_SAFETY_STOP_MISSING",hp,address,"boot-pending");
+      require(dispatch_allowed(hp,address,0),"BOOT_SAFETY_STOP_BLOCKED",hp,address,"boot-pending");
     }
     setup(); auto otaSelect=select_for(hp,address,gates[hp][which]); otaSelect.control(0);
     ota_target=hp+1; oq_boot_resume_runtime::ota_hold_reader=[](uint8_t unit,uint32_t){return unit==ota_target;};

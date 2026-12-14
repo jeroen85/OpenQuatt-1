@@ -46,6 +46,7 @@ struct FakeIncidentManager {
   bool startup_inhibited(unsigned hp) const { return inhibited[hp-1]; }
   bool boot_resume_pending(unsigned hp,uint32_t now) const { return units[hp-1].boot_resume.pending(now); }
   int boot_resume_level(unsigned hp) const { return units[hp-1].boot_resume.level(); }
+  bool boot_resume_live(unsigned hp) const { return units[hp-1].boot_resume.live(); }
   bool boot_resume_initialized(unsigned hp,uint32_t now) const { return units[hp-1].boot_resume.initialized(now); }
   bool boot_resume_allows_target(unsigned hp,uint32_t now,uint16_t address,int value) const {
     return units[hp-1].boot_resume.allows_target(now,address,value);
@@ -53,8 +54,8 @@ struct FakeIncidentManager {
   void boot_resume_dispatched(unsigned hp,uint16_t start,uint16_t count,bool write) {
     units[hp-1].boot_resume.dispatched(start,count,write);
   }
-  int update_boot_resume(unsigned hp,bool abort,bool ready,bool inputs,bool adopt,uint32_t now) {
-    return units[hp-1].boot_resume.update(now,abort,ready,inputs,adopt);
+  int update_boot_resume(unsigned hp,bool abort,bool ready,bool inputs,bool adopt,uint32_t now, bool waiting_ot=false) {
+    return units[hp-1].boot_resume.update(now,abort,ready,inputs,adopt,waiting_ot);
   }
 ''' + candidate + "\n};"
     prefix = prefix.replace(old_manager.group(), replacement)

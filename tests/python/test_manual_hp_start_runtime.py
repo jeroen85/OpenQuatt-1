@@ -43,6 +43,7 @@ def fixture_prefix(real_incidents=False):
   std::array<oq_boot_resume::Policy, 2> boot{};
   bool boot_resume_pending(unsigned hp, uint32_t now) const { return boot[hp-1].pending(now); }
   int boot_resume_level(unsigned hp) const { return boot[hp-1].level(); }
+  bool boot_resume_live(unsigned hp) const { return boot[hp-1].live(); }
   bool boot_resume_initialized(unsigned hp,uint32_t now) const { return boot[hp-1].initialized(now); }
   bool boot_resume_allows_target(unsigned hp,uint32_t now,uint16_t address,int value) const {
     return boot[hp-1].allows_target(now,address,value);
@@ -50,8 +51,8 @@ def fixture_prefix(real_incidents=False):
   void boot_resume_dispatched(unsigned hp,uint16_t start,uint16_t count,bool write) {
     boot[hp-1].dispatched(start,count,write);
   }
-  int update_boot_resume(unsigned hp, bool abort, bool safety, bool inputs, bool adopt, uint32_t now) {
-    return boot[hp-1].update(now, abort || engines[hp-1].outputs().must_stop, safety, inputs, adopt);
+  int update_boot_resume(unsigned hp, bool abort, bool safety, bool inputs, bool adopt, uint32_t now, bool waiting_ot=false) {
+    return boot[hp-1].update(now, abort || engines[hp-1].outputs().must_stop, safety, inputs, adopt, waiting_ot);
   }
 };""")
     return prefix
