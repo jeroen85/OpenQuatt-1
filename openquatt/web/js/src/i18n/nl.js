@@ -810,7 +810,6 @@ export default {
     electricityCosts: "Stroomkosten",
     gasCosts: "Gaskosten",
     totalCosts: "Totale kosten",
-    coverage: "Niet alle verbruik heeft een bedrag. De kaarten tonen wat wel is geregistreerd.",
     gasVolume: "Geschat gasverbruik",
   },
   settingsGroups: {

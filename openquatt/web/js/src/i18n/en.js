@@ -809,7 +809,6 @@ export default {
     electricityCosts: "Electricity costs",
     gasCosts: "Gas costs",
     totalCosts: "Total costs",
-    coverage: "Some consumption has no recorded cost. The cards show the recorded amounts.",
     gasVolume: "Estimated gas usage",
   },
   settingsGroups: {

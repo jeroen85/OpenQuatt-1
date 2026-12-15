@@ -91,7 +91,6 @@ export function renderCostChart(records, model, view) {
       detail.push(`${t("costs.gasCosts")} ${gas}`);
     }
     if (record.estimate) detail.push(t("costs.hourEstimate"));
-    if (record.gap) detail.push(t("costs.coverage"));
     const mark = view === "day" && !stack
       ? (Number.isFinite(record.electricity) || Number.isFinite(record.gas)
         ? `<circle cx="${center.toFixed(1)}" cy="${yZero}" r="2" class="oq-energy-history-bar--input"/>`
@@ -118,13 +117,12 @@ export function renderCostChart(records, model, view) {
 
 export function renderEnergyCosts(summary) {
   if (!summary) return "";
-  const { electricity, gas, gasM3, gap } = summary;
+  const { electricity, gas, gasM3 } = summary;
   const total = electricity === null && gas === null ? null : (electricity || 0) + (gas || 0);
   const gasNote = gasM3 === null ? "" : `≈ ${formatNumber(gasM3, { maximumFractionDigits: 2 })} m³ gas`;
   return `<div class="oq-energy-history-stats oq-energy-history-stats--three">
       ${renderStatCard({ label: t("costs.electricityCosts"), value: euros(electricity) })}
       ${renderStatCard({ label: t("costs.gasCosts"), value: euros(gas), note: gasNote })}
       ${renderStatCard({ label: t("costs.totalCosts"), value: euros(total) })}
-    </div>
-    ${gap ? `<p>${escapeHtml(t("costs.coverage"))}</p>` : ""}`;
+    </div>`;
 }

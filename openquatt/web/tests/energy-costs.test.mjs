@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 globalThis.__OQ_PREVIEW__ = false;
 globalThis.localStorage = { getItem: () => null };
-const { parseEnergyCostRecords, renderEnergyCosts, sumEnergyCosts } = await import("../js/src/views/energy-costs.js");
+const { parseEnergyCostRecords, renderCostChart, renderEnergyCosts, sumEnergyCosts } = await import("../js/src/views/energy-costs.js");
 const { formatEnergyHistoryImportHourDayLines, formatEnergyHistoryImportRecordLine, parseEnergyHistoryImportPayload } = await import("../js/src/features/storage-history.js");
 
 test("zero, negative and missing costs are different; newest valid cost wins", () => {
@@ -21,6 +21,14 @@ test("zero, negative and missing costs are different; newest valid cost wins", (
   const sum = sumEnergyCosts([...records.values()]);
   assert.deepEqual(sum, { electricity: -0.25, gas: null, gasM3: null, gap: true });
   assert.match(renderEnergyCosts(sum), /−?[-€\s]*0[.,]25/);
+});
+
+test("a coverage flag does not change the cost cards or graph labels", () => {
+  const clean = { electricity: 3.91, gas: null, gasM3: null, gap: false };
+  const flagged = { ...clean, gap: true };
+  const model = { top: 10, left: 40, barSlot: 40, barWidth: 20, plotHeight: 100, width: 120, height: 150 };
+  assert.equal(renderEnergyCosts(flagged), renderEnergyCosts(clean));
+  assert.equal(renderCostChart([flagged], model, "day"), renderCostChart([clean], model, "day"));
 });
 
 test("energy backup round-trips exact signed cost fields and rejects ambiguous lines", () => {
