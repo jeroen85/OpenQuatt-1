@@ -70,6 +70,14 @@ static void live_wait_for_ot_has_absolute_limit() {
   observe_running(planned, 1000);
   planned.update(1000, false, true, false, true, true);
   assert(planned.stop_required(120000));
+
+  Policy late_ot;
+  late_ot.begin(true, 0, true);
+  observe_running(late_ot, 1000);
+  assert(late_ot.update(1000, false, true, true, true) == 7);
+  observe_running(late_ot, 110000);
+  late_ot.update(110000, false, true, false, true, true);
+  assert(late_ot.stop_required(120000));  // Losing OT later cannot extend the boot deadline.
 }
 
 static void protection_revokes_target_without_new_deadline() {

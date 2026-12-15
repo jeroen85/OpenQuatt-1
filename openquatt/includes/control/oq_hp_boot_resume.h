@@ -79,7 +79,7 @@ class Policy {
     return active_() && static_cast<uint32_t>(now - started_ms_) < (waited_for_ot_ ? LIVE_RECOVERY_LIMIT_MS : INPUT_ACQUISITION_MS);
   }
   bool live() const { return live_; }
-  bool live_handoff_complete() const { return live_ && phase_ == Phase::RELEASED; }
+  bool handoff_complete() const { return phase_ == Phase::RELEASED; }
   bool observed_standby(uint32_t now) const {
     return actual_mode_.fresh(now, TELEMETRY_FRESH_MS) && actual_mode_.value == 0.0f &&
            frequency_.fresh(now, TELEMETRY_FRESH_MS) && frequency_.value >= 0.0f && frequency_.value <= 0.5f;
@@ -122,6 +122,7 @@ class Policy {
       cancel();
       return 0;
     }
+    if (!safety_seen_ && safety_ready && live_ && waiting_ot) waited_for_ot_ = true;
     safety_seen_ = safety_seen_ || safety_ready;
     if (!safety_ready) return 0;
     // The existing ODU owns defrost/oil return. No regular target, new start
@@ -131,7 +132,6 @@ class Policy {
       return 0;
     }
     if (live_ && waiting_ot) {
-      waited_for_ot_ = true;
       // The old actuator target cannot survive loss of input data.
       target_ = reading_ = confirmed_ = 0;
       inputs_ready = false;

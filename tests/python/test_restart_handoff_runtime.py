@@ -85,7 +85,11 @@ struct Output {
 struct Polling { bool present{true}, state{}; bool has_state() const { return present; } } polling;
 struct UnitState {
  struct { uint32_t credit{}; uint32_t snapshot_credit_ms(uint32_t) const { return credit; } } restart_guard;
- struct { bool ready{true}; bool readback_ready(uint32_t) const { return ready; } } boot_resume;
+ struct {
+   bool ready{true}, acquiring{};
+   bool readback_ready(uint32_t) const { return ready; }
+   bool pending(uint32_t) const { return acquiring; }
+ } boot_resume;
  bool start_feedback_armed{}, released{true}; Output out{};
 };
 class OpenQuattIncidentManager {
@@ -176,7 +180,7 @@ class RestartHandoffRuntimeTest(unittest.TestCase):
 using namespace esphome::openquatt_incident_manager;
 int main() {
  ota_guard_reader = live_guard;
- for (int fault = -1; fault < 10; ++fault) {
+ for (int fault = -1; fault < 11; ++fault) {
    OpenQuattIncidentManager manager;
    live_manager = &manager;
    polling = {};
@@ -192,6 +196,7 @@ int main() {
      if (fault == 7) unit.out.protection_active = true;
      if (fault == 8) unit.boot_resume.ready = false;
      if (fault == 9) unit.released = false;
+     if (fault == 10) unit.boot_resume.acquiring = true;
    }
    saved = false;
    manager.perform_restart_(now_ms);
@@ -210,7 +215,7 @@ int main() {
  manager.perform_restart_(now_ms);
  assert(saved && written.resume_mask == 1);
  assert(written.hp2_credit_ms == (OQ_TOPOLOGY_DUO ? 120000U : 0U));
- assert(App.reboots == 12);
+ assert(App.reboots == 13);
 }
 """
         for duo in (False, True):

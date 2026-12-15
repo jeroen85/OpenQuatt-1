@@ -22,9 +22,13 @@ constexpr const char* TAG = "openquatt.restart";
 constexpr const char* NVS_NAMESPACE = "openquatt";
 constexpr const char* NVS_KEY = "oq_restart_v1";
 
-// A second interruption must not grant an unresolved live observation a new window.
-constexpr const char* LIVE_ATTEMPT_KEY = "oq_live_pending";
-bool live_attempt_marked{false};
+// Keep the existing key: a marker left by earlier firmware must also deny
+// acquisition after a planned reset. No positive run state is stored in it.
+constexpr const char* ATTEMPT_KEY = "oq_live_pending";
+constexpr uint8_t CONFIGURED_MASK = OQ_TOPOLOGY_DUO ? 3U : 1U;
+bool boot_attempt_marked{false};
+bool live_resume_admitted{false};
+uint8_t unresolved_mask{0U};
 bool storage_ready{false};
 RTC_NOINIT_ATTR volatile uint32_t consume_incomplete;
 restart_handoff::ResumeState restored_resume{};
@@ -91,6 +95,26 @@ class NvsStorage {
     }
     Record verified{};
     return this->read(&verified) == restart_handoff::StorageReadResult::ABSENT;
+  }
+
+  restart_handoff::StorageReadResult read_attempt() const {
+    uint8_t value = 0;
+    const auto result = nvs_get_u8(this->handle_, ATTEMPT_KEY, &value);
+    return result == ESP_ERR_NVS_NOT_FOUND ? restart_handoff::StorageReadResult::ABSENT
+           : result == ESP_OK ? restart_handoff::StorageReadResult::PRESENT
+                              : restart_handoff::StorageReadResult::ERROR;
+  }
+
+  bool write_attempt_and_verify() const {
+    uint8_t value = 0;
+    return nvs_set_u8(this->handle_, ATTEMPT_KEY, 1U) == ESP_OK && nvs_commit(this->handle_) == ESP_OK &&
+           nvs_get_u8(this->handle_, ATTEMPT_KEY, &value) == ESP_OK && value == 1U;
+  }
+
+  bool erase_attempt_and_verify() const {
+    const auto result = nvs_erase_key(this->handle_, ATTEMPT_KEY);
+    return (result == ESP_OK || result == ESP_ERR_NVS_NOT_FOUND) && nvs_commit(this->handle_) == ESP_OK &&
+           this->read_attempt() == restart_handoff::StorageReadResult::ABSENT;
   }
 
   bool write_commit_and_verify(const Record& record) const {
@@ -224,12 +248,21 @@ bool initialize_restart_handoff(uint32_t minimum_off_ms) {
   restored_credit_ms[0] = 0U;
   restored_credit_ms[1] = 0U;
   configured_minimum_off_ms = 0U;
+  boot_attempt_marked = live_resume_admitted = false;
+  unresolved_mask = 0U;
 
   const bool previous_consume_complete = restart_handoff::begin_boot_consume(consume_incomplete);
   __sync_synchronize();
   BootContext context{};
   const bool context_available = capture_boot_context(minimum_off_ms, &context);
   if (!previous_consume_complete) context.software_reset = false;
+#if OQ_HARDWARE_HEATPUMP_CONTROLLER_Q
+  const auto reset = esp_reset_reason();
+  const bool live_candidate = previous_consume_complete && context_available && context.running_partition_matches_boot &&
+                              context.image_valid && (reset == ESP_RST_POWERON || reset == ESP_RST_BROWNOUT);
+#else
+  const bool live_candidate = false;
+#endif
   // Retry storage within this boot, retaining its original reset reason.
   // A software reboot here could turn a cold/crash record into a planned one.
   bool consumed = false;
@@ -237,9 +270,25 @@ bool initialize_restart_handoff(uint32_t minimum_off_ms) {
     nvs_handle_t handle{};
     if (!open_storage(&handle)) continue;
     NvsStorage storage(handle);
+    Record candidate{};
+    const bool planned_candidate =
+        storage.read(&candidate) == restart_handoff::StorageReadResult::PRESENT &&
+        context_available && restart_handoff::may_restore_running(candidate, context);
+    const uint8_t requested = live_candidate ? CONFIGURED_MASK : planned_candidate ? candidate.resume_mask : 0U;
+    // Claim BEFORE deleting the restart journal. After a successful claim,
+    // a cut at any point in this boot denies another acquisition on reset.
+    const uint8_t admitted = restart_handoff::claim_resume_attempt(storage, requested, CONFIGURED_MASK, unresolved_mask);
+    boot_attempt_marked = unresolved_mask != 0U;
     consumed = restart_handoff::consume_record(storage, context, &restored_credit_ms[0], &restored_credit_ms[1],
                                                &restored_resume);
     nvs_close(handle);
+    if (consumed) {
+      restored_resume.hp_mask &= admitted;
+      if (!restored_resume.hp_mask) restored_resume = {};
+      live_resume_admitted = live_candidate && admitted != 0U;
+      if (!admitted && boot_attempt_marked)
+        ESP_LOGI(TAG, "Boot initialization withheld: unresolved marker or storage failure");
+    }
   }
   if (!consumed) {
     ESP_LOGE(TAG, "Restart handoff could not be durably consumed; control remains inhibited");
@@ -261,7 +310,7 @@ bool initialize_restart_handoff(uint32_t minimum_off_ms) {
 bool restart_handoff_storage_ready() { return storage_ready; }
 
 bool boot_resume_eligible(uint8_t hp_index) {
-  return storage_ready && !live_attempt_marked &&
+  return storage_ready &&
          (hp_index == 0U ? restored_resume.hp_mask != 0U
                          : hp_index <= 2U && (restored_resume.hp_mask & (1U << (hp_index - 1U))) != 0U);
 }
@@ -273,50 +322,22 @@ bool boot_resume_image_confirmed() {
 }
 
 bool live_boot_resume_eligible() {
-#if OQ_HARDWARE_HEATPUMP_CONTROLLER_Q
-  const auto reset = esp_reset_reason();
-  if (!storage_ready || (reset != ESP_RST_POWERON && reset != ESP_RST_BROWNOUT)) return false;
+  if (!storage_ready || !live_resume_admitted) return false;
   BootContext context{};
   return capture_boot_context(configured_minimum_off_ms, &context) && context.running_partition_matches_boot &&
          context.image_valid;
-#else
-  return false;
-#endif
 }
 
-bool begin_live_boot_resume() {
-  // Read the unresolved marker on every reset, including software/OTA.
-  // Otherwise a planned restart could reopen a failed controller-dip handoff.
-  const bool eligible = live_boot_resume_eligible();
-  nvs_handle_t handle{};
-  if (!open_storage(&handle)) {
-    live_attempt_marked = true;
-    return false;
-  }
-  uint8_t mark = 0;
-  const auto read = nvs_get_u8(handle, LIVE_ATTEMPT_KEY, &mark);
-  const bool claimed = eligible && read == ESP_ERR_NVS_NOT_FOUND &&
-                       nvs_set_u8(handle, LIVE_ATTEMPT_KEY, 1U) == ESP_OK &&
-                       nvs_commit(handle) == ESP_OK && nvs_get_u8(handle, LIVE_ATTEMPT_KEY, &mark) == ESP_OK &&
-                       mark == 1U;
-  live_attempt_marked = eligible || read != ESP_ERR_NVS_NOT_FOUND;
-  nvs_close(handle);
-  if (!claimed && live_attempt_marked)
-    ESP_LOGI(TAG, "Boot initialization withheld: unresolved marker or storage failure");
-  return claimed;
-}
+bool boot_resume_attempt_marked() { return boot_attempt_marked; }
 
-bool live_boot_attempt_marked() { return live_attempt_marked; }
-
-void resolve_live_boot_attempt() {
-  if (!live_attempt_marked) return;
+void resolve_boot_resume_attempt(uint8_t resolved_mask) {
+  if (!boot_attempt_marked) return;
+  unresolved_mask &= ~resolved_mask;
+  if (unresolved_mask) return;
   nvs_handle_t handle{};
   if (!open_storage(&handle)) return;
-  const auto erased = nvs_erase_key(handle, LIVE_ATTEMPT_KEY);
-  if ((erased == ESP_OK || erased == ESP_ERR_NVS_NOT_FOUND) && nvs_commit(handle) == ESP_OK) {
-    uint8_t mark = 0;
-    if (nvs_get_u8(handle, LIVE_ATTEMPT_KEY, &mark) == ESP_ERR_NVS_NOT_FOUND) live_attempt_marked = false;
-  }
+  const NvsStorage storage(handle);
+  if (storage.erase_attempt_and_verify()) boot_attempt_marked = false;
   nvs_close(handle);
 }
 

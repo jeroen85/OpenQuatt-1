@@ -169,6 +169,24 @@ struct BootContext {
 
 enum class StorageReadResult : uint8_t { ABSENT, PRESENT, ERROR };
 
+// Both planned and unexpected resets must claim the same durable denial
+// marker before exposing any continuation right. A marker never grants heat.
+template <typename Storage>
+inline uint8_t claim_resume_attempt(Storage& storage, uint8_t requested_mask, uint8_t configured_mask,
+                                    uint8_t& unresolved_mask) {
+  requested_mask &= configured_mask;
+  if (storage.read_attempt() != StorageReadResult::ABSENT) {
+    unresolved_mask = configured_mask;
+    return 0U;
+  }
+  unresolved_mask = requested_mask;
+  if (!requested_mask) return 0U;
+  if (storage.write_attempt_and_verify()) return requested_mask;
+  // An ambiguous commit may still have written the marker.
+  unresolved_mask = configured_mask;
+  return 0U;
+}
+
 inline bool may_restore_credit(const Record& record, const BootContext& context) {
   return valid_record(record) && context.software_reset && context.running_partition_matches_boot &&
          (context.image_valid || context.image_pending_verify) && context.minimum_off_ms == record.minimum_off_ms &&

@@ -545,7 +545,7 @@ void OpenQuattIncidentManager::setup() {
   this->units_()[1].configured = OQ_TOPOLOGY_DUO != 0;
   const uint32_t now_ms = millis();
   this->rotate_action_csrf_token_();
-  const bool live_resume = begin_live_boot_resume();
+  const bool live_resume = live_boot_resume_eligible();
   for (size_t slot = 0U; slot < this->units_().size(); ++slot) {
     UnitState& unit = this->units_()[slot];
     unit.last_link_round_ms = now_ms;
@@ -611,13 +611,16 @@ void OpenQuattIncidentManager::loop() {
     }
     this->publish_transitions_(unit, slot, now_ms);
   }
-  if (live_boot_attempt_marked()) {
-    const auto resolved = [now_ms](const UnitState& unit) {
-      return !unit.configured || unit.boot_resume.live_handoff_complete() ||
-             (unit.transport_online && unit.engine.outputs().stop_confirmed &&
-              unit.boot_resume.observed_standby(now_ms));
-    };
-    if (std::all_of(this->units_().begin(), this->units_().end(), resolved)) resolve_live_boot_attempt();
+  if (boot_resume_attempt_marked()) {
+    uint8_t resolved = 0U;
+    for (size_t slot = 0; slot < this->units_().size(); ++slot) {
+      const auto& unit = this->units_()[slot];
+      if (!unit.configured || unit.boot_resume.handoff_complete() ||
+          (unit.transport_online && unit.engine.outputs().stop_confirmed &&
+           unit.boot_resume.observed_standby(now_ms)))
+        resolved |= 1U << slot;
+    }
+    resolve_boot_resume_attempt(resolved);
   }
   this->publish_snapshot_(now_ms);
 }

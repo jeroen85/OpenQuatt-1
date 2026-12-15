@@ -102,6 +102,57 @@ BootContext matching_context(const Record& record) {
   return context;
 }
 
+void test_common_attempt_marker_denies_all_repeated_reset_paths() {
+  struct MarkerStorage {
+    StorageReadResult status{StorageReadResult::ABSENT};
+    bool write_ok{true};
+    unsigned writes{0U};
+    StorageReadResult read_attempt() const { return status; }
+    bool write_attempt_and_verify() {
+      ++writes;
+      // Model a write that can be visible even when durable verification fails.
+      status = StorageReadResult::PRESENT;
+      return write_ok;
+    }
+  };
+
+  for (uint8_t first : {1U, 2U, 3U}) {
+    MarkerStorage storage;
+    uint8_t unresolved = 0;
+    assert(handoff::claim_resume_attempt(storage, first, 3U, unresolved) == first);
+    assert(unresolved == first && storage.writes == 1U);
+    // Software -> dip, dip -> software/OTA, and repeated dips all share this
+    // persistent denial, independent of the requested unit mask.
+    for (uint8_t next : {0U, 1U, 2U, 3U}) {
+      assert(handoff::claim_resume_attempt(storage, next, 3U, unresolved) == 0U);
+      assert(unresolved == 3U && storage.writes == 1U);
+    }
+    storage.status = StorageReadResult::ABSENT;  // After verified resolution.
+    assert(handoff::claim_resume_attempt(storage, 3U, 3U, unresolved) == 3U);
+    assert(storage.writes == 2U);
+  }
+
+  MarkerStorage idle;
+  uint8_t unresolved = 0U;
+  assert(handoff::claim_resume_attempt(idle, 0U, 3U, unresolved) == 0U);
+  assert(!unresolved && idle.writes == 0U);
+  assert(handoff::claim_resume_attempt(idle, 3U, 1U, unresolved) == 1U);
+  assert(unresolved == 1U);
+
+  MarkerStorage unreadable;
+  unreadable.status = StorageReadResult::ERROR;
+  assert(handoff::claim_resume_attempt(unreadable, 3U, 3U, unresolved) == 0U);
+  assert(unresolved == 3U && unreadable.writes == 0U);
+
+  MarkerStorage ambiguous;
+  ambiguous.write_ok = false;
+  assert(handoff::claim_resume_attempt(ambiguous, 1U, 3U, unresolved) == 0U);
+  assert(unresolved == 3U && ambiguous.writes == 1U);
+  ambiguous.write_ok = true;
+  assert(handoff::claim_resume_attempt(ambiguous, 3U, 3U, unresolved) == 0U);
+  assert(ambiguous.writes == 1U);
+}
+
 void test_only_exact_controlled_reboot_restores_credit() {
   const Record record = make_record();
   assert(valid_record(record));
@@ -720,6 +771,7 @@ void test_power_house_memory_roundtrip_and_current_inputs() {
 }  // namespace
 
 int main() {
+  test_common_attempt_marker_denies_all_repeated_reset_paths();
   test_power_house_memory_roundtrip_and_current_inputs();
   test_journal_resume_is_per_hp_durable_and_one_shot();
   test_resume_requires_exact_current_boot_context();

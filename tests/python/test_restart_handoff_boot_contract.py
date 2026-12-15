@@ -51,6 +51,18 @@ class RestartHandoffBootContractTest(unittest.TestCase):
         self.assertLess(initialize.index("storage_ready = false;"), initialize.index("capture_boot_context("))
         self.assertLess(initialize.index("if (!consumed)"), initialize.index("storage_ready = true;"))
 
+    def test_planned_and_live_admission_share_durable_marker(self) -> None:
+        initialize = function_body(HANDOFF, "bool initialize_restart_handoff(")
+        self.assertLess(initialize.index("claim_resume_attempt("), initialize.index("consume_record(storage, context,"))
+        self.assertIn("restored_resume.hp_mask &= admitted", initialize)
+        self.assertIn("live_resume_admitted = live_candidate && admitted != 0U", initialize)
+        self.assertIn("live_candidate ? CONFIGURED_MASK : planned_candidate ?", initialize)
+        setup = function_body(MANAGER, "void OpenQuattIncidentManager::setup()")
+        self.assertIn("live_boot_resume_eligible()", setup)
+        self.assertNotIn("claim_resume_attempt(", setup)
+        resolve = function_body(HANDOFF, "void resolve_boot_resume_attempt(")
+        self.assertLess(resolve.index("if (unresolved_mask) return;"), resolve.index("erase_attempt_and_verify()"))
+
     def test_unavailable_storage_keeps_control_and_manual_restart_inhibited(self) -> None:
         restart = function_body(MANAGER, "void OpenQuattIncidentManager::perform_restart_(")
         rejected = function_body(restart, "if (!restart_handoff_storage_ready())")
