@@ -67,7 +67,7 @@ jobs:
   firmware-build:
     needs: [host, firmware-config]
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
@@ -102,3 +102,98 @@ jobs:
         run: |
           target="configs/heatpump_controller_q/${TOPOLOGY}.yaml"
           esphome -s build_source_repository "$GITHUB_REPOSITORY" -s build_source_commit "$GITHUB_SHA" -s build_target "$target" compile "$target"
+
+      - name: Normalize and identify the exact Duo factory image
+        if: matrix.topology == 'duo'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          build=".esphome/build/heatpump_controller_q_duo/build"
+          python3 scripts/repair_factory_bin.py "$build" --normalize-app
+          image="$RUNNER_TEMP/boot-resume.factory.bin"
+          cp "$build/firmware.factory.bin" "$image"
+          sha256sum "$image" | tee "$RUNNER_TEMP/boot-resume.sha256"
+          echo "OQ_HIL_FIRMWARE=$image" >> "$GITHUB_ENV"
+      - name: Check out pinned virtual HIL runtime
+        if: matrix.topology == 'duo'
+        uses: actions/checkout@v6
+        with:
+          repository: OpenQuatt/openquatt-emulator
+          ref: b0a0102bab76d4e135fbfc850f72a7a4588a0102
+          path: .ci-emulator
+          persist-credentials: false
+      - name: Install virtual HIL dependencies
+        if: matrix.topology == 'duo'
+        working-directory: .ci-emulator
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = b0a0102bab76d4e135fbfc850f72a7a4588a0102
+          sudo apt-get update
+          sudo apt-get install -y lsof pkg-config libslirp-dev libglib2.0-dev iproute2
+          python3 -B -m scripts.native_spi.cosim_build
+      - name: Virtual warm restart - wait for both regular targets
+        if: matrix.topology == 'duo'
+        working-directory: .ci-emulator
+        run: |
+          set -euo pipefail
+          sha256sum -c "$RUNNER_TEMP/boot-resume.sha256"
+          # Only the owned emulator and its local fixture are reachable.
+          sudo unshare --net bash -c 'ip link set dev lo up && exec runuser -u "$SUDO_USER" -- "$@"' _ \
+            env "PYTHONPATH=$PWD" /usr/bin/python3 -B \
+            "$GITHUB_WORKSPACE/tests/hil/virtual_boot_resume.py" "$OQ_HIL_FIRMWARE" \
+            --firmware-revision "$GITHUB_SHA"
+      - name: Record restart evidence (no firmware or flash image)
+        if: always() && matrix.topology == 'duo'
+        working-directory: .ci-emulator
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/boot-resume-evidence"
+          shopt -s nullglob
+          for report in .tmp/native-spi/runs/warm-resume-*/report.json; do
+            jq '{status, input, firmware_source, emulator_checkout, qualification, failure_reasons,
+                 dynamics: (.dynamics | {stage, checks, requested, boot_observed, running_before,
+                    running_after, handoff_confirmations, first_regular_observed_ms,
+                    controller_ms_at_last_observation, stop_commands_during_handoff,
+                    pump_commands_during_handoff})}' "$report" | tee "$RUNNER_TEMP/boot-resume-evidence/report.json"
+          done
+          if [[ -f "$RUNNER_TEMP/boot-resume.sha256" ]]; then
+            cp "$RUNNER_TEMP/boot-resume.sha256" "$RUNNER_TEMP/boot-resume-evidence/"
+          fi
+      - name: Attach virtual HIL evidence
+        if: always() && matrix.topology == 'duo'
+        uses: actions/upload-artifact@v6
+        with:
+          name: boot-resume-virtual-hil-evidence
+          path: ${{ runner.temp }}/boot-resume-evidence/
+          retention-days: 7
+          if-no-files-found: warn
+
+  full-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.node-version'
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: .github/requirements-esphome.txt
+      - run: python3 -m pip install -r .github/requirements-esphome.txt
+      - run: npm ci --ignore-scripts
+      - run: npm run check:python-contracts
+      - run: npm run check:hil
+        if: always()
+      - run: npm run check:docs
+        if: always()
+      - name: C++ formatting and whitespace
+        if: always()
+        run: |
+          python3 -m pip install "clang-format==$(tr -d '[:space:]' < .clang-format-version)"
+          python3 scripts/cpp_format.py check
+          git diff --check ac44a7b79e243a1e0da8466f944da78e2dc3fc9c HEAD
