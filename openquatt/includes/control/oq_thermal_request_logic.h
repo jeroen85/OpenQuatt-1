@@ -27,8 +27,7 @@ struct HeatingPublication {
     at_ms = now;
   }
   bool current(int source, int mode, uint32_t now) const {
-    return valid && revision != 0 && strategy == source && cm == mode &&
-           static_cast<uint32_t>(now - at_ms) <= 30000U;
+    return valid && revision != 0 && strategy == source && cm == mode && static_cast<uint32_t>(now - at_ms) <= 30000U;
   }
   bool request_current(int source, int mode, uint32_t now) const {
     return current(source, mode, now) && request_revision == revision;

@@ -250,7 +250,7 @@ class Runtime {
     const bool allow_low_supply_boundary_estimate = id(oq_cold_start_session_active) && !id(oq_cold_start_hp_blocked);
     const auto capture_candidate = [&](uint8_t hp, int previous) {
       return oq_hp_candidate::candidate_state(id(oq_incident_manager).get_outputs(hp), previous,
-                                               oq_hp_operation::allows(hp));
+                                              oq_hp_operation::allows(hp));
     };
     auto hp1_candidate = capture_candidate(1, id(hp1_last_applied_level));
     hp1_candidate.minimum_off_ready = oq_hp_candidate::minimum_off_ready(
@@ -315,9 +315,8 @@ class Runtime {
       result.feedback_hold_level = feedback[hp1 ? 0 : 1].hold_level(
           candidate.previous_applied_level, frequency.frequency_allowed(hp1, 2, candidate.previous_applied_level),
           may_settle, water_guard_clear && !peer_valve_defrost);
-      result.stop_inhibited =
-          candidate.previous_applied_level > 0 && !candidate.must_stop &&
-          oq_request::min_runtime_window_active(now_ms, last_start_ms, minimum_runtime_ms);
+      result.stop_inhibited = candidate.previous_applied_level > 0 && !candidate.must_stop &&
+                              oq_request::min_runtime_window_active(now_ms, last_start_ms, minimum_runtime_ms);
       result.defrost = defrost;
       result.valve_defrost = valve_defrost;
       result.levels[0] = {true, true, true, 0.0f, 0.0f};
@@ -597,8 +596,8 @@ class Runtime {
       const bool hp1_running = retained_hp1 > 0;
       const auto& running = hp1_running ? dispatch_input.hp1 : dispatch_input.hp2;
       const auto& response = feedback[hp1_running ? 0 : 1];
-      if (response.awaiting_requested_hz && running.feedback_hold_level > 0 &&
-          running.candidate.available_for_start && !running.candidate.link_suspect) {
+      if (response.awaiting_requested_hz && running.feedback_hold_level > 0 && running.candidate.available_for_start &&
+          !running.candidate.link_suspect) {
         const auto planned = model.single_at_frequency(hp1_running, response.requested_hz);
         if (planned.valid()) pending_single = {planned.thermal_w, planned.electrical_w};
       }
@@ -613,8 +612,7 @@ class Runtime {
     const auto next_topology = oq_power_house_dispatch::topology(dispatch.hp1_level, dispatch.hp2_level);
     if (current_topology > 0 && next_topology > 0 && current_topology != next_topology && automatic_handoff &&
         this->dispatch_state_.handoff_incumbent == 0 && model.coupled && water_guard_clear &&
-        !id(oq_lowflow_fault_active) &&
-        demand_input.water_limit_factor >= 0.999f && !id(oq_cold_start_pending) &&
+        !id(oq_lowflow_fault_active) && demand_input.water_limit_factor >= 0.999f && !id(oq_cold_start_pending) &&
         !id(oq_cold_start_hp_blocked) && !id(oq_cold_start_assist_active) && !protection_hold && !hp1_valve_defrost &&
         !hp2_valve_defrost && !hp1_defrost_active && !hp2_defrost_active && !hp1_candidate.must_stop &&
         !hp2_candidate.must_stop && !hp1_candidate.link_suspect && !hp2_candidate.link_suspect && !warming &&
@@ -738,8 +736,8 @@ class Runtime {
     id(oq_strategy_output_valid) = dispatch.output_valid;
     id(oq_strategy_output_source_code) = 3;
     id(oq_strategy_output_updated_ms) = now_ms;
-    oq_request::heating_publication.publish_dispatch(3, id(oq_control_mode_code),
-                                                      dispatch.output_valid && demand.valid && room_inputs_valid, now_ms);
+    oq_request::heating_publication.publish_dispatch(
+        3, id(oq_control_mode_code), dispatch.output_valid && demand.valid && room_inputs_valid, now_ms);
     id(oq_strategy_phase_text).publish_state(request_active ? "heat" : "idle");
     ESP_LOGD("quatt.strategy", "ph preq=%.0f limit=%.0f base=%.0f floor=%.0f ext=%d intent=%s owner=%d reason=%d",
              requested_w, request_limit_w, (double)base_requested_w, (double)this->run_ext_floor_w_,
@@ -1011,8 +1009,8 @@ class Runtime {
     this->boot_demand_checked_ = true;
     esphome::openquatt_incident_manager::restart_handoff::PowerHouseResumeState saved{};
     if (!esphome::openquatt_incident_manager::take_power_house_resume(&saved) ||
-        !esphome::openquatt_incident_manager::restart_handoff::may_restore_power_house(saved, pending && running, input.room_c,
-                                                                                       input.setpoint_c))
+        !esphome::openquatt_incident_manager::restart_handoff::may_restore_power_house(saved, pending && running,
+                                                                                       input.room_c, input.setpoint_c))
       return;
     // New uptime domain: the first fresh calculation starts at the saved demand,
     // then the existing slew, comfort bounds and current safety inputs take over.

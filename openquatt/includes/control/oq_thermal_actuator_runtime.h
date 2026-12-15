@@ -573,11 +573,13 @@ class Runtime {
         (!(cycle.manual_service_active && requested > 0 && oq_manual_hp::positive_cooling_request(is_hp1)) &&
          oq_cooling::confirmed_dew_stop_requires_off(id(oq_cooling_stop_reason_code),
                                                      cycle.request_mode_code == 1 || was_cooling)) ||
-        (initializing && (boot_safety.abort || (boot.boot_resume_initialized(hp_index, millis()) && !boot_safety.ready)));
+        (initializing &&
+         (boot_safety.abort || (boot.boot_resume_initialized(hp_index, millis()) && !boot_safety.ready)));
     if (initializing && safety_stop) boot.boot_resume_target(hp_index, millis(), 0);
     if (initializing && !safety_stop &&
-        (boot_safety.protected_cycle || !boot.boot_resume_initialized(hp_index, millis()) || !oq_boot_resume_runtime::regular_request(millis()) ||
-         !cycle.request_thermal_active || cycle.request_mode_code != 2 || cycle.manual_service_active))
+        (boot_safety.protected_cycle || !boot.boot_resume_initialized(hp_index, millis()) ||
+         !oq_boot_resume_runtime::regular_request(millis()) || !cycle.request_thermal_active ||
+         cycle.request_mode_code != 2 || cycle.manual_service_active))
       return previous;
     if (defrost->cycle.telemetry_fault(cycle.config.now_ms)) requested = level = 0;
     // Preserve the current command while the ODU owns the cycle. Hard safety

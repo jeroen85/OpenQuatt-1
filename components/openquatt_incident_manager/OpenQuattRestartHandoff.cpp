@@ -101,8 +101,8 @@ class NvsStorage {
     uint8_t value = 0;
     const auto result = nvs_get_u8(this->handle_, ATTEMPT_KEY, &value);
     return result == ESP_ERR_NVS_NOT_FOUND ? restart_handoff::StorageReadResult::ABSENT
-           : result == ESP_OK ? restart_handoff::StorageReadResult::PRESENT
-                              : restart_handoff::StorageReadResult::ERROR;
+           : result == ESP_OK              ? restart_handoff::StorageReadResult::PRESENT
+                                           : restart_handoff::StorageReadResult::ERROR;
   }
 
   bool write_attempt_and_verify() const {
@@ -258,8 +258,9 @@ bool initialize_restart_handoff(uint32_t minimum_off_ms) {
   if (!previous_consume_complete) context.software_reset = false;
 #if OQ_HARDWARE_HEATPUMP_CONTROLLER_Q
   const auto reset = esp_reset_reason();
-  const bool live_candidate = previous_consume_complete && context_available && context.running_partition_matches_boot &&
-                              context.image_valid && (reset == ESP_RST_POWERON || reset == ESP_RST_BROWNOUT);
+  const bool live_candidate = previous_consume_complete && context_available &&
+                              context.running_partition_matches_boot && context.image_valid &&
+                              (reset == ESP_RST_POWERON || reset == ESP_RST_BROWNOUT);
 #else
   const bool live_candidate = false;
 #endif
@@ -271,13 +272,13 @@ bool initialize_restart_handoff(uint32_t minimum_off_ms) {
     if (!open_storage(&handle)) continue;
     NvsStorage storage(handle);
     Record candidate{};
-    const bool planned_candidate =
-        storage.read(&candidate) == restart_handoff::StorageReadResult::PRESENT &&
-        context_available && restart_handoff::may_restore_running(candidate, context);
+    const bool planned_candidate = storage.read(&candidate) == restart_handoff::StorageReadResult::PRESENT &&
+                                   context_available && restart_handoff::may_restore_running(candidate, context);
     const uint8_t requested = live_candidate ? CONFIGURED_MASK : planned_candidate ? candidate.resume_mask : 0U;
     // Claim BEFORE deleting the restart journal. After a successful claim,
     // a cut at any point in this boot denies another acquisition on reset.
-    const uint8_t admitted = restart_handoff::claim_resume_attempt(storage, requested, CONFIGURED_MASK, unresolved_mask);
+    const uint8_t admitted =
+        restart_handoff::claim_resume_attempt(storage, requested, CONFIGURED_MASK, unresolved_mask);
     boot_attempt_marked = unresolved_mask != 0U;
     consumed = restart_handoff::consume_record(storage, context, &restored_credit_ms[0], &restored_credit_ms[1],
                                                &restored_resume);

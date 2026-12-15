@@ -346,7 +346,7 @@ struct PowerHouseDuo {
   }
 
   void apply_request_tick(bool inputs_ready = true) {
-    (void) inputs_ready;
+    (void)inputs_ready;
     request.tick({test_now_ms, 5000, 15000, kRequestCadenceMs, 240, 0, 20});
     const int mode_code = oq_request_mode_code;
     TestActuator::Cycle cycle{{test_now_ms},

@@ -306,8 +306,7 @@ class Runtime {
     if (!id(hp2_is_online)) return {};
     peer = &oq_sources::hp2.pump_pwm;
 #endif
-    if (!id(hp1_is_online) || id(oq_lowflow_fault_active) || oq_boot_resume_runtime::read_sources == nullptr)
-      return {};
+    if (!id(hp1_is_online) || id(oq_lowflow_fault_active) || oq_boot_resume_runtime::read_sources == nullptr) return {};
 
     const uint64_t now_monotonic_ms = oq_sources::monotonic_ms();
     const auto sources = oq_boot_resume_runtime::read_sources(now_monotonic_ms);

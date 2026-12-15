@@ -66,37 +66,35 @@ inline Safety capture(bool hp1) {
   const bool cycle_fresh = raw.working_mode.fresh(now, fresh_ms) && raw.compressor_frequency.fresh(now, fresh_ms) &&
                            raw.defrost.fresh(now, fresh_ms) && raw.status_2119.fresh(now, fresh_ms);
   const bool heating_mode = cycle_fresh && raw.working_mode.value == 2.0f;
-  const bool protected_cycle = cycle_fresh && (heating_mode || raw.working_mode.value == 4.0f) &&
-                               raw.compressor_frequency.value >= 0.0f &&
-                               (raw.working_mode.value == 4.0f || raw.defrost.value != 0.0f ||
-                                (static_cast<uint16_t>(raw.status_2119.value) & 0x0008U) != 0U ||
-                                (raw.status_2108.fresh(now, fresh_ms) &&
-                                 (static_cast<uint16_t>(raw.status_2108.value) & 0x0040U) != 0U));
+  const bool protected_cycle =
+      cycle_fresh && (heating_mode || raw.working_mode.value == 4.0f) && raw.compressor_frequency.value >= 0.0f &&
+      (raw.working_mode.value == 4.0f || raw.defrost.value != 0.0f ||
+       (static_cast<uint16_t>(raw.status_2119.value) & 0x0008U) != 0U ||
+       (raw.status_2108.fresh(now, fresh_ms) && (static_cast<uint16_t>(raw.status_2108.value) & 0x0040U) != 0U));
   const bool normal_heating = heating_mode && raw.compressor_frequency.value > 0.5f && !protected_cycle;
   const int level = id(oq_incident_manager).boot_resume_level(hp1 ? 1U : 2U);
   const auto frequency = oq_frequency_runtime::capture();
   const bool level_allowed = frequency.frequency_allowed(hp1, 2, level);
   // ESPHome Switch::publish_state() does not set EntityBase::has_state().
   const bool enabled = id(oq_enabled).state;
-  const bool controls = enabled && !sources.stop_requested && !id(oq_commissioning_active) && !oq_manual_hp::owns_control() &&
-                        id(oq_control_mode_code) != 5 && id(oq_strategy_active_code) != 1;
+  const bool controls = enabled && !sources.stop_requested && !id(oq_commissioning_active) &&
+                        !oq_manual_hp::owns_control() && id(oq_control_mode_code) != 5 &&
+                        id(oq_strategy_active_code) != 1;
   const bool invalid_measurement = (raw.water_in.received && !raw.water_in.valid) ||
                                    (raw.water_out.received && !raw.water_out.valid) ||
                                    (raw.outside.received && !raw.outside.valid);
-  const bool explicit_abort =
-      !oq_hp_operation::allows(hp1 ? 1U : 2U) || invalid_measurement || !controls || sources.supply_unsafe ||
-      id(oq_commissioning_active) || oq_manual_hp::owns_control() || id(oq_control_mode_code) == 5 ||
-      id(oq_strategy_active_code) == 1 || (service.loaded() && !service.automatic()) ||
-      (protected_cycle && !acquiring) ||
-      (permission_valid && !permission_on && !protected_cycle) ||
-      id(oq_water_temp_hard_trip_active) || id(oq_lowflow_fault_active) ||
-      (flow_fresh && std::isfinite(minimum_flow_lph) && !flow_ok) ||
-      (identity && measurements && level > 0 && !level_allowed);
-  return {explicit_abort, controls && (protected_cycle || (permission_valid && permission_on) ||
-                                       (!permission_valid && waiting_ot)) &&
-                              identity && measurements && (normal_heating || protected_cycle) && flow_ok &&
-                              level_allowed && sources.supply_ready &&
-                              (protected_cycle || !live || sources.inputs_ready || waiting_ot),
+  const bool explicit_abort = !oq_hp_operation::allows(hp1 ? 1U : 2U) || invalid_measurement || !controls ||
+                              sources.supply_unsafe || id(oq_commissioning_active) || oq_manual_hp::owns_control() ||
+                              id(oq_control_mode_code) == 5 || id(oq_strategy_active_code) == 1 ||
+                              (service.loaded() && !service.automatic()) || (protected_cycle && !acquiring) ||
+                              (permission_valid && !permission_on && !protected_cycle) ||
+                              id(oq_water_temp_hard_trip_active) || id(oq_lowflow_fault_active) ||
+                              (flow_fresh && std::isfinite(minimum_flow_lph) && !flow_ok) ||
+                              (identity && measurements && level > 0 && !level_allowed);
+  return {explicit_abort,
+          controls && (protected_cycle || (permission_valid && permission_on) || (!permission_valid && waiting_ot)) &&
+              identity && measurements && (normal_heating || protected_cycle) && flow_ok && level_allowed &&
+              sources.supply_ready && (protected_cycle || !live || sources.inputs_ready || waiting_ot),
           waiting_ot, !protected_cycle && sources.inputs_ready && permission_valid && permission_on, protected_cycle};
 }
 

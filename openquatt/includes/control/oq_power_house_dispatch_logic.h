@@ -653,9 +653,8 @@ inline DispatchDecision decide_dispatch(const DispatchInput& in, const DispatchT
     const auto& running = current.hp1_level > 0 ? in.hp1 : in.hp2;
     if (chosen.valid && chosen.starts > 0 && current.valid && current.active_count == 1 &&
         running.feedback_hold_level > 0 && running.feedback_hold_level == applied_level(running) &&
-        running.candidate.available_for_start && !running.candidate.link_suspect &&
-        !in.hp1.defrost && !in.hp2.defrost && !valve_defrost &&
-        !tail_active(state.hp1_defrost, in.now_ms, kDefrostHoldMs) &&
+        running.candidate.available_for_start && !running.candidate.link_suspect && !in.hp1.defrost &&
+        !in.hp2.defrost && !valve_defrost && !tail_active(state.hp1_defrost, in.now_ms, kDefrostHoldMs) &&
         !tail_active(state.hp2_defrost, in.now_ms, kDefrostHoldMs) &&
         !tail_active(state.oil_return, in.now_ms, kOilReturnHoldMs)) {
       const float maximum_error_w = std::max(tie_band_w, heat_advantage_w);

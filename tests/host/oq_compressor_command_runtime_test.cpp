@@ -117,7 +117,7 @@ void boot_adoption_requires_live_safety_and_comfort() {
     prepare_running_boot();
     assert(oq_boot_resume_runtime::update(true, true, false) == 17);
     switch (fault) {
-        case 2:
+      case 2:
         oq_sources::hp1.water_out.observe(NAN, test_now_ms, false);
         break;
       case 3:

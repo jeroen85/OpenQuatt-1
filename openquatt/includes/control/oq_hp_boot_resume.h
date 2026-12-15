@@ -47,7 +47,7 @@ class Policy {
     sample->observe(value, now);
     if (!active_()) return;
     const bool valid =
-        std::isfinite(value) && (address == 3999 ? value == 2.0f
+        std::isfinite(value) && (address == 3999   ? value == 2.0f
                                  : address == 1999 ? value >= 1.0f && value <= 20.0f && std::floor(value) == value
                                  : address == 2099 ? value == 2.0f || value == 4.0f
                                                    : value >= 0.0f);
@@ -58,8 +58,7 @@ class Policy {
       cancel();
       return;
     }
-    if ((address == 2099 && value != 2.0f) || (address == 2103 && value <= 0.5f))
-      target_ = reading_ = confirmed_ = 0;
+    if ((address == 2099 && value != 2.0f) || (address == 2103 && value <= 0.5f)) target_ = reading_ = confirmed_ = 0;
     const uint8_t bit = address == 3999 ? 1U : address == 1999 ? 2U : 0U;
     if (bit && (reading_ & bit)) {
       reading_ &= ~bit;
@@ -76,7 +75,8 @@ class Policy {
     target_ = reading_ = confirmed_ = 0;
   }
   bool pending(uint32_t now) const {
-    return active_() && static_cast<uint32_t>(now - started_ms_) < (waited_for_ot_ ? LIVE_RECOVERY_LIMIT_MS : INPUT_ACQUISITION_MS);
+    return active_() &&
+           static_cast<uint32_t>(now - started_ms_) < (waited_for_ot_ ? LIVE_RECOVERY_LIMIT_MS : INPUT_ACQUISITION_MS);
   }
   bool live() const { return live_; }
   bool handoff_complete() const { return phase_ == Phase::RELEASED; }
@@ -88,15 +88,12 @@ class Policy {
   void stop_settled() {
     if (phase_ == Phase::STOP_REQUIRED) phase_ = Phase::DISABLED;
   }
-  bool stop_required(uint32_t now) const {
-    return phase_ == Phase::STOP_REQUIRED || (active_() && !pending(now));
-  }
+  bool stop_required(uint32_t now) const { return phase_ == Phase::STOP_REQUIRED || (active_() && !pending(now)); }
   bool protected_readback_ready(uint32_t now) const {
     return requested_mode_.fresh(now, TELEMETRY_FRESH_MS) && requested_mode_.value == 2.0f &&
            requested_level_.fresh(now, COMMAND_FRESH_MS) && requested_level_.value >= 1.0f &&
            requested_level_.value <= 20.0f && std::floor(requested_level_.value) == requested_level_.value &&
-           actual_mode_.fresh(now, TELEMETRY_FRESH_MS) &&
-           (actual_mode_.value == 2.0f || actual_mode_.value == 4.0f) &&
+           actual_mode_.fresh(now, TELEMETRY_FRESH_MS) && (actual_mode_.value == 2.0f || actual_mode_.value == 4.0f) &&
            frequency_.fresh(now, TELEMETRY_FRESH_MS) && frequency_.value >= 0.0f;
   }
   bool readback_ready(uint32_t now) const {
@@ -169,8 +166,7 @@ class Policy {
     reading_ = 0;
     if (!active_() || !target_ || !count) return;
     const uint32_t end = static_cast<uint32_t>(start) + count;
-    const uint8_t mask = (start <= 3999U && end > 3999U ? 1U : 0U) |
-                         (start <= 1999U && end > 1999U ? 2U : 0U);
+    const uint8_t mask = (start <= 3999U && end > 3999U ? 1U : 0U) | (start <= 1999U && end > 1999U ? 2U : 0U);
     if (write)
       confirmed_ &= ~mask;
     else

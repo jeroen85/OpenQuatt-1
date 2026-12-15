@@ -828,8 +828,8 @@ class Runtime {
 #endif
           continuing_heating = continuing_heating && heating_req && base_target == 2 && flow_ok &&
                                std::isfinite(supply_c) && !id(oq_lowflow_fault_active) &&
-                               !id(oq_water_temp_hard_trip_active) && !cold_start_blocked &&
-                               !boiler_only_heating && !leaving_boiler_only;
+                               !id(oq_water_temp_hard_trip_active) && !cold_start_blocked && !boiler_only_heating &&
+                               !leaving_boiler_only;
           if (continuing_heating && id(oq_cm1_next_after) == 2) {
             id(oq_cm1_until_ms) = 0;
             id(oq_cm1_next_after) = 0;
@@ -949,7 +949,7 @@ class Runtime {
                   available_hp_count > 0,
                   power_house_active,
                   id(oq_aux_heat_source_present).state && id(oq_boiler_assist_enabled).state,
-                   continuing_heating,
+                  continuing_heating,
               });
               if (heating_mode.start_cm1_for_mode >= 0) {
                 start_cm1(heating_mode.start_cm1_for_mode);
@@ -989,8 +989,8 @@ class Runtime {
                                        receipts.compressor_frequency.fresh(receipt_now, 30000) &&
                                        receipts.compressor_frequency.value > 0.0f;
                   return oq_supervisory_state::defer_power_house_low_load_stop(
-                             low_load, p_req_w, frequency.frequency_allowed(hp == 1, 2, 1), running,
-                             oq_request::min_runtime_window_active(now_ms, started_ms, minimum_runtime_ms));
+                      low_load, p_req_w, frequency.frequency_allowed(hp == 1, 2, 1), running,
+                      oq_request::min_runtime_window_active(now_ms, started_ms, minimum_runtime_ms));
                 };
                 const bool hp1_defrost_active =
                     id(hp1_defrost).state || id(hp1_4_way_valve).state || hp1_defrost_hold || hp1_defrost_observed;
@@ -1286,8 +1286,7 @@ class Runtime {
       shutdown_boiler_transport_();
     }
     id(oq_boiler_only_active) = boiler_only_active;
-    if (oq_request::heating_cm_allows_hp(desired) &&
-        !oq_request::heating_cm_allows_hp(id(oq_control_mode_code))) {
+    if (oq_request::heating_cm_allows_hp(desired) && !oq_request::heating_cm_allows_hp(id(oq_control_mode_code))) {
 #if OQ_TOPOLOGY_DUO
       id(oq_dual_hp_enabled) = hp1_lvl > 0 && hp2_lvl > 0;
       id(oq_curve_single_owner_hp) = hp1_lvl > 0 && hp2_lvl <= 0 ? 1 : hp2_lvl > 0 && hp1_lvl <= 0 ? 2 : 0;

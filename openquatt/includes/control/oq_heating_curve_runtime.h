@@ -276,7 +276,7 @@ class Runtime {
     const auto frequency = oq_frequency_runtime::capture();
     const auto capture_candidate = [&](uint8_t hp, int previous) {
       return oq_hp_candidate::candidate_state(id(oq_incident_manager).get_outputs(hp), previous,
-                                               oq_hp_operation::allows(hp));
+                                              oq_hp_operation::allows(hp));
     };
     auto hp1_candidate = capture_candidate(1, id(hp1_last_applied_level));
     hp1_candidate.minimum_off_ready = oq_hp_candidate::minimum_off_ready(

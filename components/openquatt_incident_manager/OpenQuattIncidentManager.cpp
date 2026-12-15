@@ -616,8 +616,7 @@ void OpenQuattIncidentManager::loop() {
     for (size_t slot = 0; slot < this->units_().size(); ++slot) {
       const auto& unit = this->units_()[slot];
       if (!unit.configured || unit.boot_resume.handoff_complete() ||
-          (unit.transport_online && unit.engine.outputs().stop_confirmed &&
-           unit.boot_resume.observed_standby(now_ms)))
+          (unit.transport_online && unit.engine.outputs().stop_confirmed && unit.boot_resume.observed_standby(now_ms)))
         resolved |= 1U << slot;
     }
     resolve_boot_resume_attempt(resolved);
@@ -648,8 +647,7 @@ int OpenQuattIncidentManager::boot_resume_level(uint8_t hp_index) const {
   return unit == nullptr ? 0 : unit->boot_resume.level();
 }
 
-bool OpenQuattIncidentManager::boot_resume_safety_ready(uint8_t hp_index, uint32_t now_ms,
-                                                       bool protected_cycle) const {
+bool OpenQuattIncidentManager::boot_resume_safety_ready(uint8_t hp_index, uint32_t now_ms, bool protected_cycle) const {
   const UnitState* unit = this->unit_(hp_index);
   if (unit == nullptr || !unit->boot_resume.pending(now_ms) || this->restarting_ || !restart_handoff_storage_ready() ||
       (this->manual_reset_persistence_.fault_mask() & (1U << hp_slot_(hp_index))) != 0U ||
@@ -661,7 +659,8 @@ bool OpenQuattIncidentManager::boot_resume_safety_ready(uint8_t hp_index, uint32
   return link_acquired && !technical.must_stop && !technical.fault_active && !technical.protection_active &&
          unit->runtime_frequency_mapping_valid && unit->transport_online &&
          (technical.running_confirmed || protected_cycle) && this->manual_reset_persistence_.ready() &&
-         (protected_cycle ? unit->boot_resume.protected_readback_ready(now_ms) : unit->boot_resume.readback_ready(now_ms)) &&
+         (protected_cycle ? unit->boot_resume.protected_readback_ready(now_ms)
+                          : unit->boot_resume.readback_ready(now_ms)) &&
          unit->initialization_fault_snapshot_count >= INITIALIZATION_FAULT_SNAPSHOT_COUNT &&
          elapsed_ms_(now_ms, unit->last_link_round_ms) <= LINK_ROUND_TIMEOUT_MS;
 }
@@ -703,7 +702,8 @@ void OpenQuattIncidentManager::boot_resume_dispatched(uint8_t hp_index, uint16_t
 }
 
 int OpenQuattIncidentManager::update_boot_resume(uint8_t hp_index, bool abort, bool safety_ready, bool inputs_ready,
-                                                 bool allow_resume, uint32_t now_ms, bool waiting_ot, bool protected_cycle) {
+                                                 bool allow_resume, uint32_t now_ms, bool waiting_ot,
+                                                 bool protected_cycle) {
   UnitState* unit = this->unit_(hp_index);
   if (unit == nullptr) return 0;
   const auto technical = unit->engine.outputs();
@@ -719,11 +719,11 @@ int OpenQuattIncidentManager::update_boot_resume(uint8_t hp_index, bool abort, b
   // Bootstrap link recovery deliberately takes at least 60 s. Live safety
   // must be complete within 45 s, but adoption still waits for that existing
   // recovery gate. A recovery after link loss remains a must-stop above.
-  const int level =
-      unit->boot_resume.update(now_ms, abort, safety_ready, inputs_ready,
-                               allow_resume && technical.available_for_start &&
-                                    (unit->boot_resume.live() ? live_boot_resume_eligible() : boot_resume_image_confirmed()),
-                                waiting_ot, protected_cycle);
+  const int level = unit->boot_resume.update(
+      now_ms, abort, safety_ready, inputs_ready,
+      allow_resume && technical.available_for_start &&
+          (unit->boot_resume.live() ? live_boot_resume_eligible() : boot_resume_image_confirmed()),
+      waiting_ot, protected_cycle);
   if (level > 0) {
     unit->startup_released = true;
     unit->expected_mode = unit->active_command_mode = 2U;
@@ -2129,8 +2129,7 @@ oq_incidents::DerivedOutputs OpenQuattIncidentManager::outputs_for_slot_(size_t 
       outputs.protection_state = oq_incidents::ProtectionState::FAULT_ACTIVE;
     }
   }
-  if (this->restarting_ || !restart_handoff_storage_ready() ||
-      unit.boot_resume.stop_required(millis())) {
+  if (this->restarting_ || !restart_handoff_storage_ready() || unit.boot_resume.stop_required(millis())) {
     outputs.available_for_start = false;
     outputs.must_stop = true;
   }

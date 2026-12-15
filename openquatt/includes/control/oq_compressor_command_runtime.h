@@ -39,9 +39,9 @@ inline bool guarded_write(bool hp1, uint16_t address, int value, bool queued = f
   auto& service = hp1 ? id(hp1_odu_defrost) : OQ_COMMAND_SECONDARY_ID(odu_defrost);
   const bool pending = manager.boot_resume_pending(hp, now);
   const auto boot_safety = pending ? oq_boot_resume_runtime::capture(hp1) : oq_boot_resume_runtime::Safety{};
-  const bool fault = hard_stop || service.cycle.telemetry_fault(now) ||
-                     (pending && (boot_safety.abort ||
-                                  (manager.boot_resume_initialized(hp, now) && !boot_safety.ready)));
+  const bool fault =
+      hard_stop || service.cycle.telemetry_fault(now) ||
+      (pending && (boot_safety.abort || (manager.boot_resume_initialized(hp, now) && !boot_safety.ready)));
   if (pending && !fault &&
       (boot_safety.protected_cycle || !oq_boot_resume_runtime::regular_request(now) ||
        !manager.boot_resume_allows_target(hp, now, address, value)))
@@ -134,9 +134,9 @@ inline bool queued_command(bool hp1, const uint8_t* pdu, size_t size) {
 inline bool queued_address(uint8_t address, const uint8_t* pdu, size_t size) {
   const unsigned hp = address == id(hp1).device_address() ? 1U
 #if OQ_TOPOLOGY_DUO
-                     : address == id(hp2).device_address() ? 2U
+                      : address == id(hp2).device_address() ? 2U
 #endif
-                                                          : 0U;
+                                                            : 0U;
   if (!hp) return true;
   if (!queued_command(hp == 1U, pdu, size)) return false;
   // The hub invokes this for the actual selected frame, including retries.
