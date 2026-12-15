@@ -32,6 +32,17 @@ class RestartHandoffBootContractTest(unittest.TestCase):
         self.assertLess(acquire.index("!oq_hp_operation::initialized()"), acquire.index("capture(hp1)"))
 
 
+    def test_no_heat_decision_is_after_physical_initialization(self) -> None:
+        actuator = (ROOT / "openquatt/includes/control/oq_thermal_actuator_runtime.h").read_text()
+        tick = function_body(actuator, "void tick(const TickConfig& config)")
+        decision = tick.index("if (inputs_ready && !id(oq_strategy_heat_request_active)")
+        self.assertLess(tick.index("this->resume_boot_cycle_(true"), decision)
+        self.assertLess(tick.index("this->resume_boot_cycle_(false"), decision)
+        self.assertIn("boot_resume_initialized(hp, config.now_ms)", tick[decision:])
+        self.assertIn("heating_publication.current(", tick[decision:])
+        seed = function_body(actuator, "void resume_boot_cycle_(")
+        self.assertIn("heating_publication.invalidate()", seed)
+
     def test_failed_consume_cannot_manufacture_a_software_reset(self) -> None:
         codegen = CODEGEN[CODEGEN.index("async def to_code("):CODEGEN.index("async def _runtime_to_code(")]
         initialize = function_body(HANDOFF, "bool initialize_restart_handoff(")

@@ -94,15 +94,20 @@ class Runtime {
                               (id(oq_strategy_active_code) == 2 || id(oq_strategy_active_code) == 3) &&
                               id(oq_strategy_output_source_code) == id(oq_strategy_active_code) &&
                               static_cast<uint32_t>(config.now_ms - id(oq_strategy_output_updated_ms)) <= 30000U;
-    // Outside a heating CM a current no-heat result can end acquisition.
-    // Inside a heating CM let the final ordinary request decide, including
-    // minimum-runtime and protection holds.
+    this->resume_boot_cycle_(true, inputs_ready, config.now_ms);
+#if OQ_TOPOLOGY_DUO
+    this->resume_boot_cycle_(false, inputs_ready, config.now_ms);
+#endif
+    // Only a dispatch after initialization may end acquisition on ordinary
+    // no-heat demand. Seeding invalidates the previous dispatch (including
+    // a zero calculated before saved Power House memory could be restored).
+    // Inside a heating CM the final ordinary request includes normal holds.
     if (inputs_ready && !id(oq_strategy_heat_request_active) &&
         !oq_request::heating_cm_allows_hp(id(oq_control_mode_code)) &&
         oq_request::heating_publication.current(id(oq_strategy_active_code), id(oq_control_mode_code), config.now_ms)) {
       const auto stop = [&](bool first) {
         const unsigned hp = first ? 1U : 2U;
-        if (id(oq_incident_manager).boot_resume_pending(hp, config.now_ms) &&
+        if (id(oq_incident_manager).boot_resume_initialized(hp, config.now_ms) &&
             !oq_boot_resume_runtime::capture(first).protected_cycle)
           id(oq_incident_manager).boot_resume_target(hp, config.now_ms, 0);
       };
@@ -111,10 +116,6 @@ class Runtime {
       stop(false);
 #endif
     }
-    this->resume_boot_cycle_(true, inputs_ready, config.now_ms);
-#if OQ_TOPOLOGY_DUO
-    this->resume_boot_cycle_(false, inputs_ready, config.now_ms);
-#endif
     const float cooling_off_state = id(cooling_minimum_off_time).state;
     int cooling_off_s = !isfinite(cooling_off_state) ? 600 : static_cast<int>(lroundf(cooling_off_state));
     const int cooling_off_floor_s = oq_cooling::cooling_minimum_off_floor_s(config.cooling_minimum_off_min_s);

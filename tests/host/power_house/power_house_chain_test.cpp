@@ -503,7 +503,11 @@ void power_house_waits_for_boot_adoption_before_staging_the_peer() {
     auto& raw = running_hp1 ? oq_sources::hp1 : oq_sources::hp2;
     raw.water_out.observe(35.0f, test_now_ms, true);
     assert(oq_boot_resume_runtime::capture(running_hp1).ready);
+    // A valid but pre-seed zero from CM0 is not a decision on the adopted run.
+    oq_request::heating_publication.publish_dispatch(3, 0, true, test_now_ms);
+    assert(oq_request::heating_publication.current(3, 0, test_now_ms));
     control.actuator.resume_boot_cycle_(running_hp1, false, test_now_ms);
+    assert(!oq_request::heating_publication.current(3, 0, test_now_ms));
     assert(adopted_level == kHouseLevel && boot.initialized(test_now_ms));
     assert(bus.pending.empty() && bus.pumps[idle].level == 0);
     const auto acquiring = control.tick(kDuoHeatW);
