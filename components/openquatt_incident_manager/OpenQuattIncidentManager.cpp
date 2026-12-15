@@ -549,8 +549,11 @@ void OpenQuattIncidentManager::setup() {
   for (size_t slot = 0U; slot < this->units_().size(); ++slot) {
     UnitState& unit = this->units_()[slot];
     unit.last_link_round_ms = now_ms;
-    unit.boot_resume.begin(unit.configured && (live_resume || boot_resume_eligible(static_cast<uint8_t>(slot + 1U))),
-                           live_resume ? 0U : now_ms, live_resume);
+    const bool admitted = unit.configured && (live_resume || boot_resume_eligible(static_cast<uint8_t>(slot + 1U)));
+    unit.boot_resume.begin(admitted, live_resume ? 0U : now_ms, live_resume);
+    if (admitted)
+      ESP_LOGI(TAG, "HP%u boot initialization admitted (%s)", static_cast<unsigned>(slot + 1U),
+               live_resume ? "live" : "planned");
     unit.restart_guard.configure(this->minimum_off_ms_, LINK_ROUND_TIMEOUT_MS);
     const uint32_t restored_credit_ms = restored_off_credit_ms(static_cast<uint8_t>(slot + 1U));
     unit.restart_guard.restore_credit(restored_credit_ms, true);

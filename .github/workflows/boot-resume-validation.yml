@@ -68,7 +68,7 @@ jobs:
   firmware-build:
     needs: [host, firmware-config]
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -113,7 +113,8 @@ jobs:
           python3 scripts/repair_factory_bin.py "$build" --normalize-app
           image="$RUNNER_TEMP/boot-resume.factory.bin"
           cp "$build/firmware.factory.bin" "$image"
-          sha256sum "$image" | tee "$RUNNER_TEMP/boot-resume.sha256"
+          cp "$build/firmware.bin" "$RUNNER_TEMP/boot-resume.app.bin"
+          sha256sum "$image" "$RUNNER_TEMP/boot-resume.app.bin" | tee "$RUNNER_TEMP/boot-resume.sha256"
           echo "OQ_HIL_FIRMWARE=$image" >> "$GITHUB_ENV"
       - name: Check out pinned virtual HIL runtime
         if: matrix.topology == 'duo'
@@ -132,17 +133,32 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y lsof pkg-config libslirp-dev libglib2.0-dev iproute2
           python3 -B -m scripts.native_spi.cosim_build
-      - name: Virtual warm restart - wait for both regular targets
+      - name: Virtual warm restart - Duo, HP1, HP2, hard reset and OTA
         if: matrix.topology == 'duo'
         working-directory: .ci-emulator
         run: |
           set -euo pipefail
           sha256sum -c "$RUNNER_TEMP/boot-resume.sha256"
-          # Only the owned emulator and its local fixture are reachable.
-          sudo unshare --net bash -c 'ip link set dev lo up && exec runuser -u "$SUDO_USER" -- "$@"' _ \
-            env "PYTHONPATH=$PWD" /usr/bin/python3 -B \
-            "$GITHUB_WORKSPACE/tests/hil/virtual_boot_resume.py" "$OQ_HIL_FIRMWARE" \
-            --firmware-revision "$GITHUB_SHA"
+          # Each scenario owns a fresh flash copy and isolated loopback network.
+          # Reuse the same factory image; do not rebuild or publish per case.
+          result=0
+          run_case() {
+            local topology="$1" kind="$2"
+            shift 2
+            echo "::group::Warm resume $topology / $kind"
+            sudo unshare --net bash -c 'ip link set dev lo up && exec runuser -u "$SUDO_USER" -- "$@"' _ \
+              env "PYTHONPATH=$PWD" /usr/bin/python3 -B \
+              "$GITHUB_WORKSPACE/tests/hil/virtual_boot_resume.py" "$OQ_HIL_FIRMWARE" \
+              --firmware-revision "$GITHUB_SHA" --running "$topology" --reset "$kind" "$@" || result=1
+            echo "::endgroup::"
+          }
+          run_case duo software
+          run_case hp1 software
+          run_case hp2 software
+          run_case duo hard
+          run_case duo ota --ota-image "$RUNNER_TEMP/boot-resume.app.bin" --ota-python "$(command -v python3)"
+          sha256sum -c "$RUNNER_TEMP/boot-resume.sha256"
+          exit "$result"
       - name: Record restart evidence (no firmware or flash image)
         if: always() && matrix.topology == 'duo'
         working-directory: .ci-emulator
@@ -151,11 +167,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/boot-resume-evidence"
           shopt -s nullglob
           for report in .tmp/native-spi/runs/warm-resume-*/report.json; do
-            jq '{status, input, firmware_source, emulator_checkout, qualification, failure_reasons,
-                 dynamics: (.dynamics | {stage, checks, requested, boot_observed, running_before,
-                    running_after, handoff_confirmations, first_regular_observed_ms,
+            label="$(basename "$(dirname "$report")")"
+            jq '{status, input, firmware_source, emulator_checkout, qualification, failure_reasons, errors,
+                 dynamics: (.dynamics | {stage, checks, running_units, reset_kind, admissions,
+                    operation_before, operation_after, requested, boot_observed, running_before,
+                    running_after, current, handoff_confirmations, first_regular_observed_ms,
                     controller_ms_at_last_observation, stop_commands_during_handoff,
-                    pump_commands_during_handoff})}' "$report" | tee "$RUNNER_TEMP/boot-resume-evidence/report.json"
+                    idle_peer_commands, pump_commands_during_handoff, ota_image, boot_partitions})}' "$report" \
+              | tee "$RUNNER_TEMP/boot-resume-evidence/$label.json"
           done
           if [[ -f "$RUNNER_TEMP/boot-resume.sha256" ]]; then
             cp "$RUNNER_TEMP/boot-resume.sha256" "$RUNNER_TEMP/boot-resume-evidence/"

@@ -4,6 +4,28 @@
 #include "../../openquatt/includes/control/oq_thermal_request_logic.h"
 
 int main() {
+  // Synchronous dispatch and downstream request need no separate generation
+  // counter: every publication invalidates the previous completed request.
+  oq_request::HeatingPublication publication;
+  assert(!publication.request_current(3, 2, 0));
+  publication.publish_request(3, 2, 0);
+  assert(!publication.request_current(3, 2, 0));
+  publication.publish_dispatch(3, 2, true, 1000);
+  assert(publication.current(3, 2, 1000) && !publication.request_current(3, 2, 1000));
+  publication.publish_request(3, 2, 1000);
+  assert(publication.request_current(3, 2, 1000));
+  publication.publish_dispatch(3, 2, true, 1000);  // Same clock and levels.
+  assert(!publication.request_current(3, 2, 1000));
+  publication.publish_request(2, 2, 1000);
+  assert(!publication.request_current(3, 2, 1000));
+  publication.publish_request(3, 2, 1000);
+  assert(!publication.request_current(3, 3, 1000));
+  assert(publication.request_current(3, 2, 31000));
+  assert(!publication.request_current(3, 2, 31001));
+  publication.invalidate();
+  publication.publish_request(3, 2, 1000);
+  assert(!publication.request_current(3, 2, 1000));
+
   using oq_request::make_published_request;
   using oq_request::min_runtime_hold_required;
   using oq_request::min_runtime_window_active;

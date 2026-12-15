@@ -8,33 +8,27 @@
 namespace oq_request {
 
 // Publication of the completed ordinary heating dispatch and downstream
-// request. A new dispatch invalidates the previous request even if its levels
-// happen to be equal. No boot or reset semantics belong in the strategies.
+// request on the same ESPHome loop. Every dispatch invalidates the previous
+// request, including an identical one. No boot or reset semantics here.
 struct HeatingPublication {
-  uint32_t revision{0}, request_revision{0}, at_ms{0};
+  uint32_t at_ms{0};
   int strategy{0}, cm{0};
-  bool valid{false};
-  void invalidate() {
-    valid = false;
-    request_revision = 0;
-  }
+  bool valid{false}, requested{false};
+  void invalidate() { valid = requested = false; }
   void publish_dispatch(int source, int mode, bool ready, uint32_t now) {
-    if (++revision == 0) ++revision;
-    request_revision = 0;
     strategy = source;
     cm = mode;
     valid = ready;
+    requested = false;
     at_ms = now;
   }
   bool current(int source, int mode, uint32_t now) const {
-    return valid && revision != 0 && strategy == source && cm == mode && static_cast<uint32_t>(now - at_ms) <= 30000U;
+    return valid && strategy == source && cm == mode && static_cast<uint32_t>(now - at_ms) <= 30000U;
   }
   bool request_current(int source, int mode, uint32_t now) const {
-    return current(source, mode, now) && request_revision == revision;
+    return requested && current(source, mode, now);
   }
-  void publish_request(int source, int mode, uint32_t now) {
-    request_revision = current(source, mode, now) ? revision : 0U;
-  }
+  void publish_request(int source, int mode, uint32_t now) { requested = current(source, mode, now); }
 };
 
 inline HeatingPublication heating_publication;
