@@ -22,6 +22,10 @@ Met **Volledige back-up downloaden** bewaar je instellingen, beschikbare energie
 
 OpenQuatt vult ontbrekende historierecords aan zolang er vrije opslagruimte is. Bij gelijke tijdstippen blijven de records op de controller leidend. Als het Meetarchief tijdelijk bezig is, probeert de browser het resterende deel van het pakket opnieuw. Tijdens het herstellen zie je welk onderdeel actief is. Bij energiehistorie en het Meetarchief toont de voortgangsbalk hoeveel al is verwerkt. Het resultaat vermeldt welke historie volledig of gedeeltelijk is hersteld, met aantallen voor toegevoegde, bestaande en overgeslagen records. Na een onderbreking kun je hetzelfde bestand opnieuw kiezen.
 
+De instellingenback-up bevat op ondersteunde controllers ook je tariefperiodes en bewaarde kostenaanpassingen. Kies bij een vervangende controller zowel **Instellingen** als **Energiehistorie** om ze samen te herstellen. Tariefperiodes vervangen de periodes op de doelcontroller. Een teruggezette kostenaanpassing is pas zichtbaar als de onderliggende metingen en geboekte kosten overeenkomen. Controleer de berekening opnieuw als die gegevens ontbreken of afwijken. Als je energiehistorie én instellingen kiest en het herstel van de energiehistorie onvolledig is, blijven de bestaande kostenaanpassingen op de doelcontroller behouden. Kies hetzelfde bestand opnieuw om het herstel te voltooien.
+
+Als Tarieven de opgeslagen periodes niet kan lezen, probeert de controller de opslag opnieuw te lezen. Bij een afgekeurde catalogus kun je via **Tariefperiodes opnieuw instellen** na bevestiging met een lege lijst verder. De controller gebruikt dan de reguliere tariefinstellingen. Historie en bewaarde kostenaanpassingen blijven staan.
+
 Leerdata kan worden teruggezet op een installatie met dezelfde opstelling en meetinstellingen. OpenQuatt kan ook het geleerde model terugzetten als de controller zelf nog geen model heeft. Lopende leermetingen worden na een herstart opnieuw opgebouwd. Het Meetarchief bevat meetblokken, weergegevens en zoninstraling voor zover die zijn vastgelegd. Een archief dat door een fabrieksreset is afgeschermd, blijft afgeschermd.
 
 Na het toevoegen van records bij herstel gebruikt de betreffende archiefreeks formaat 2. Die reeks blijft formaat 2 gebruiken, ook nadat nieuwe metingen alle teruggezette records hebben overschreven. Na herstel van meetblokken of weergegevens kan oudere firmware zonder ondersteuning voor formaat 2 het hele Meetarchief niet openen. Bij herstel van alleen zoninstraling kan die firmware de zongegevens niet lezen. Die beperkingen gelden tot het archief volledig is gewist. De gegevens blijven bij teruggaan naar oudere firmware op de controller staan. Download vooraf een Meetarchief-back-up en gebruik firmware die formaat 2 kan lezen om de gegevens te bekijken of te exporteren.
@@ -32,7 +36,7 @@ De backup bevat de instellingen die de web-app beheert, inclusief de vier warmte
 
 Externe invoerwaarden die je live aanlevert via MQTT of de API zijn geen instellingen en gaan niet mee in de backup. Dit geldt ook voor buitentemperatuur, kamertemperatuur, kamersetpoint, dauwpunt en toestemming voor verwarmen of koelen. De gekozen bronnen blijven wel bewaard, zodat na restore nieuwe invoer via dezelfde koppeling kan binnenkomen. Live API-invoerwaarden uit oudere backups worden overgeslagen en als niet-herstelde velden gemeld; ze worden niet opnieuw geldig gemaakt.
 
-De kalibratiewaarden worden op dezelfde manier als de overige instellingen hersteld, vóór de opgeslagen aanvoerbron wordt geselecteerd. Kalibreer na restore opnieuw als de controller of een temperatuursensor fysiek is vervangen; een gewone bron- of CIC-URL-wijziging verwijdert een geldige kalibratie niet.
+De kalibratiewaarden worden op dezelfde manier als de overige instellingen hersteld, vóór de opgeslagen aanvoerbron wordt geselecteerd. Kalibreer na restore opnieuw als de controller of een temperatuursensor fysiek is vervangen; een gewone bronwissel verwijdert een geldige kalibratie niet.
 
 Een backup is vooral handig bij:
 
@@ -53,11 +57,25 @@ Controleer dat het backupbestand is gedownload en bewaar het op een herkenbare p
 
 De web-app toont update-informatie via de firmware-updatefunctie. Normaal volg je het stabiele kanaal.
 
+Gebruik je de ESPHome-integratie in Home Assistant? Werk Home Assistant eerst bij naar 2026.9.0 of nieuwer voordat je firmware met ESPHome 2026.12 installeert. Een oudere Home Assistant-versie verwijdert de bestaande entiteiten van de controller en maakt ze opnieuw aan. [ESPHome-release-informatie](https://esphome.io/blog/2026/12/16/esphome-2026-12/#home-assistant-compatibility)
+
 Na het kiezen van `dev` kun je de aangeboden dev-build ook installeren wanneer deze dezelfde basisversie heeft als de draaiende main-release (bijvoorbeeld `v0.49.1` → `v0.49.1-dev.780`). De web-app bevestigt de kanaalwissel pas wanneer het device de bedoelde dev-build en het dev-kanaal meldt.
 
 Gebruik een dev-kanaal alleen als je bewust test en weet dat de firmware nog kan veranderen. Voor releasegebruik is het stabiele kanaal de route.
 
-Draait het device op een nieuwere dev-versie dan de laatste main-release, dan biedt de OTA-modal na het kiezen van `main` een expliciete downgrade aan. Controleer de getoonde doelversie en bevestig bewust dat je teruggaat naar oudere firmware. Maak zo nodig eerst een instellingenbackup: instellingen blijven lokaal opgeslagen, maar functies en instellingen die alleen in de dev-build bestaan, zijn na de downgrade mogelijk niet meer beschikbaar.
+### Terug naar een oudere versie
+
+Vanuit een nieuwere dev-versie kan het kanaal `main` een downgrade aanbieden.
+Controleer de doelversie en bevestig dat je wilt teruggaan.
+
+Bewaar vóór de overstap naar firmware met ESPHome 2026.12 of nieuwer een JSON-back-up van je instellingen. Gebruik op de pagina voor back-ups **Losse back-ups → Instellingen**. Met dit bestand heb je de waarden die op de oudere firmware in gebruik waren.
+
+1. Download via dezelfde route opnieuw een back-up vlak vóór een downgrade als je de tussentijdse wijzigingen wilt meenemen.
+2. Controleer na de herstart het actieve debiet, de regelmodus en de tarieven. Vanaf ESPHome 2026.12 kan oudere firmware voor sommige instellingen een eerdere waarde of de standaardwaarde lezen.
+3. Kies via **Back-up herstellen** het bestand met de waarden die je wilt terugzetten. Controleer welke velden de oudere versie heeft overgeslagen en lees de instellingen na de volgende herstart opnieuw uit. Oudere webapps kunnen de inkooptoeslagen afronden.
+
+Maak vóór opnieuw upgraden ook een back-up van wijzigingen op de oudere versie.
+Controleer de opstelling en netwerkvoorkeur afzonderlijk. Houd het MQTT-wachtwoord apart.
 
 Voor een wissel tussen `Single` en `Duo` installeer je andere firmware. Onder **Connectiviteit** kun je zonder firmware-update kiezen tussen **Automatisch**, **Wi-Fi** en **Ethernet**. Sluit de netwerkkabel aan voordat je Ethernet kiest. Controleer bij een overstap naar Duo of de tweede warmtepomp bij deze controller hoort.
 

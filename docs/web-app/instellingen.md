@@ -99,7 +99,13 @@ Alleen op de Heatpump Controller Q-edition. Bij `Hulprelais (R2)` kies je wat R2
 
 ### Tarieven en kosten
 
-Vul op ondersteunde controllers je vaste prijs voor stroom (€/kWh) en gas (€/m³) in. Schakel in welke tarieven OpenQuatt mag gebruiken. Kies voor aanvullende warmte gas of elektrisch, passend bij je installatie. De instellingen veranderen de aansturing niet: OpenQuatt gebruikt ze alleen om nieuwe kosten te registreren. Bekijk de bedragen onder [Verbruik en energie](energie.md).
+Kies voor stroom (€/kWh) en gas (€/m³) afzonderlijk welke tariefbron de controller gebruikt. De actuele prijzen tellen mee voor nieuwe kosten en, als je **Laagste kosten** hebt gekozen, voor de keuze van de warmtebron.
+
+Met **Tarief toevoegen** leg je een periode vast voor stroom, gas of beide. De einddatum telt mee. Laat je **Tot en met** leeg, dan loopt de periode door tot de volgende periode voor diezelfde energiedrager. Begint het volgende stroomcontract op 1 januari 2027, dan eindigt de vorige stroomperiode op 31 december 2026. Gas loopt onafhankelijk door.
+
+**Gepland** betekent dat de begindatum nog moet komen. Een geplande periode voor stroom of gas gaat om 00.00 uur lokale tijd in zodra de controller de tijd betrouwbaar kan vaststellen. Dat geldt ook voor dynamische tarieven en normaal/dal voor stroom. De nieuwe prijzen gelden voor de kostenboeking en voor **Laagste kosten**. De bestaande wachttijd en schakelvoorwaarden voor de warmtebron blijven gelden. Per energiedrager blijft de huidige instelling in gebruik tot de eerste tariefperiode ingaat.
+
+Met een tarief voor een afgesloten periode kun je [ontbrekende kosten aanvullen of eerder geboekte kosten herberekenen](energie.md#een-tarief-toepassen-op-eerder-verbruik).
 
 ### Verwarmen
 
@@ -188,7 +194,6 @@ een wijziging van bronnen, instellingen of regelmodus beëindigt het opwarmen.
 Een verdere verhoging tijdens opwarmen past het einddoel aan. Na beëindigen is een
 nieuwe setpointverhoging met voldoende kamerverschil nodig; de normale bron- en
 veiligheidsvoorwaarden blijven gelden.
-Bij CIC moeten kamertemperatuur en setpoint in het nieuwste feedantwoord staan.
 Een oude waarde die nog zichtbaar is, houdt de opwarmsessie niet actief.
 
 De eerste versie werkt alleen met Power House op basis van het huismodel.
@@ -401,7 +406,7 @@ De `Boiler power test` stabiliseert eerst de flow en meet daarna het afgegeven k
 
 #### Temperatuursensoren kalibreren
 
-De taak `Temperatuursensoren kalibreren` bepaalt naast de relatieve offsets van HP1/HP2 ook een offset voor de actieve aanvoertemperatuurbron. Het resultaat wordt pas actief na `Offsets toepassen`. OpenQuatt bewaart afzonderlijke aanvoercorrecties voor lokale PT1000, lokale DS18B20, CIC en Home Assistant en activeert bij een bronwissel automatisch de passende correctie. De CIC-correctie blijft geldig na een gewijzigde feed-URL; een andere Home Assistant-invoer vereist wel een nieuwe kalibratie. Een korte automatische fallback tijdens een bronstoring wordt ongecorrigeerd gebruikt en wist geen opgeslagen bronkalibratie.
+De taak `Temperatuursensoren kalibreren` bepaalt naast de relatieve offsets van HP1/HP2 ook een offset voor de actieve aanvoertemperatuurbron. Het resultaat wordt pas actief na `Offsets toepassen`. OpenQuatt bewaart afzonderlijke aanvoercorrecties voor lokale PT1000, lokale DS18B20 en Home Assistant en activeert bij een bronwissel automatisch de passende correctie. De CIC-correctie blijft geldig na een gewijzigde feed-URL; een andere Home Assistant-invoer vereist wel een nieuwe kalibratie. Een korte automatische fallback tijdens een bronstoring wordt ongecorrigeerd gebruikt en wist geen opgeslagen bronkalibratie.
 
 #### Installatiebewaking
 

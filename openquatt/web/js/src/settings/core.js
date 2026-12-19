@@ -21,7 +21,7 @@ import { patchControlledWarmupField, patchRunExtensionThresholds, renderSettings
 import { formatAmps, renderSettingsElectricalCurrentLimitSection } from "./electrical-limit.js";
 import { getHeatingSourceChoiceStatus, renderSettingsAuxRelaySection, renderSettingsBoilerCvSection, renderSettingsCompressorSection, renderSettingsDiagnosticsSection, renderSettingsGenerationSection, renderHeatPumpOperationSection, renderSettingsInstallationMonitoringSection, renderSettingsOduRuntimeFrequencySection } from "./installation.js";
 import { renderSettingsCloudSection } from "./cloud.js";
-import { renderSettingsMqttSection, renderSettingsOpenThermCicSection, renderSettingsSensorSelectionSection } from "./integrations.js";
+import { renderSettingsMqttSection, renderSettingsOpenThermSection, renderSettingsSensorSelectionSection } from "./integrations.js";
 import { renderSettingsPrivacySection, renderSettingsPrivacyUnavailable } from "./privacy.js";
 import { getApiSecurityStatusDetail, getApiSecurityStatusLabel, renderSettingsAccessSecuritySection } from "./security.js";
 import { renderSettingsCounterServiceSection, renderSettingsServiceSection } from "./service.js";
@@ -31,6 +31,8 @@ import { patchTariffSourceFields, renderSettingsTariffsSection } from "./tariffs
 import { renderSettingsWaterSection } from "./water.js";
 import { escapeHtml } from "../core/html.js";
 import { getSettingsSelectModel, getSettingsSwitchModel } from "./field-models.js";
+
+export { renderContractPlanner } from "./tariff-contract-planner.js";
 
 export function patchTariffSettings() {
   if (state.appView === "settings" && state.settingsGroup === "tariffs") {
@@ -148,7 +150,7 @@ function syncFrequencyRangeControl(control) {
         ? [renderSettingsBackupSection()]
         : activeGroup === "integrations"
             ? [
-                renderSettingsOpenThermCicSection(),
+                renderSettingsOpenThermSection(),
                 renderSettingsMqttSection(),
                 renderSettingsSensorSelectionSection(),
               ]
